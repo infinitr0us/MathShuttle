@@ -6,14 +6,18 @@ Office files are read here, not by pandoc's docx / pptx readers, so that their e
 sees is read: tracked deletions are skipped, one of a markup-compatibility block's alternatives is
 read.  Equation objects of the old Equation Editor 3.0 and MathType (OLE objects, no OMML inside)
 cannot be read; they are counted so that the user knows. PowerPoint shapes can also hold LaTeX
-from IguanaTeX or TeXPoint in their tags.
+from IguanaTeX or TeXPoint in their tags, and PowerPoint or Word pictures can hold LaTeX from
+LaTeXiT inside embedded EMF or PDF media parts.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import posixpath
 import re
+import struct
 import tempfile
 import time
 import uuid
@@ -21,6 +25,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple, Union
+from urllib.parse import unquote_to_bytes
 
 from . import compat, wordmath
 from .pandoc_engine import (MC_NS, OMML_NS, WML_NS, ConversionError, Equation, _LATEX_DOCUMENT, _api,
@@ -29,6 +34,9 @@ from .pandoc_engine import (MC_NS, OMML_NS, WML_NS, ConversionError, Equation, _
 
 P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
 A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+V_NS = "urn:schemas-microsoft-com:vml"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 # Strict Open XML (ISO 29500 strict) names the same vocabularies differently
@@ -37,6 +45,8 @@ _STRICT = {
     "http://purl.oclc.org/ooxml/wordprocessingml/main": WML_NS,
     "http://purl.oclc.org/ooxml/presentationml/main": P_NS,
     "http://purl.oclc.org/ooxml/drawingml/main": A_NS,
+    "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing": WP_NS,
+    "http://purl.oclc.org/ooxml/drawingml/picture": PIC_NS,
     "http://purl.oclc.org/ooxml/officeDocument/relationships": R_NS,
 }
 
@@ -186,8 +196,11 @@ def _context(para: Optional[ET.Element], ns: str, math: ET.Element) -> str:
     parts: List[str] = []
 
     def visit(el):
+        if el is math:
+            parts.append(MARK)
+            return False
         if el.tag in _MATH_TAGS:
-            parts.append(MARK if el is math or math in el.iter() else "\u2026")
+            parts.append(MARK if math in el.iter() else "\u2026")
             return False
         if el.tag == _q(ns, "p") and el is not para:
             return False  # a paragraph nested in this one (a text box) has its own context
@@ -303,11 +316,27 @@ def _outline_level(el: ET.Element) -> Optional[int]:
     return level if level is not None and 0 <= level <= 8 else None
 
 
+def _word_picture_name(container: ET.Element) -> str:
+    """The picture name of a Word w:drawing or w:pict, or empty."""
+    for tag in (_q(WP_NS, "docPr"), _q(PIC_NS, "cNvPr")):
+        props = container.find(".//" + tag)
+        if props is not None and props.get("name"):
+            return _shorten(props.get("name", ""))
+    shape = container.find(".//" + _q(V_NS, "shape"))
+    if shape is not None:
+        return _shorten(shape.get("title") or shape.get("id") or "")
+    return ""
+
+
 def _walk_word_part(root: ET.Element, headings: set, collector: _Collector, where: Optional[str] = None,
-                    numbers=None) -> None:
+                    numbers=None, z: Optional[zipfile.ZipFile] = None, names: set = frozenset(),
+                    targets: List[Tuple[str, str, str]] = (), pictures: Optional[list] = None,
+                    media_cache: Optional[Dict[str, Optional[str]]] = None) -> None:
     """The equations of a Word part; `where`: a fixed location (a footnote), else the heading above."""
-    state = {"heading": "", "paras": []}
+    state = {"heading": "", "paras": [], "containers": []}
     bookmarks = {}
+    rel_paths = {rid: target for rid, _, target in targets}
+    picture_containers = (_q(WML_NS, "drawing"), _q(WML_NS, "pict"))
 
     def mark(el):
         if el.tag == _q(WML_NS, "bookmarkStart") and numbers:
@@ -326,8 +355,30 @@ def _walk_word_part(root: ET.Element, headings: set, collector: _Collector, wher
                 state["heading"] = _shorten("".join(t.text or "" for t in el.iter(_q(WML_NS, "t"))), 60)
             state["paras"].append(el)
             return True
+        if el.tag in picture_containers:
+            state["containers"].append(el)
+            return True
         if _is_legacy_object(el):
             collector.legacy += 1
+        if pictures is not None and z is not None and media_cache is not None:
+            if el.tag == _q(A_NS, "blip"):
+                rid = el.get(_q(R_NS, "embed"))
+            elif el.tag == _q(V_NS, "imagedata"):
+                rid = el.get(_q(R_NS, "id"))
+            else:
+                rid = None
+            if rid:
+                part = rel_paths.get(rid)
+                doc = _latexit_media(z, names, part, media_cache) if part else None
+                if doc is not None:
+                    para = state["paras"][-1] if state["paras"] else None
+                    container = state["containers"][-1] if state["containers"] else el
+                    loc = "%s (LaTeXiT)" % (where or state["heading"] or "(before the first heading)")
+                    name = _word_picture_name(container)
+                    context = _context(para, WML_NS, container) or name
+                    collector.pictures["LaTeXiT"] = collector.pictures.get("LaTeXiT", 0) + 1
+                    pictures.append((len(collector.entries), (doc, False), loc, context, name))
+                    return False
         if el.tag in _MATH_TAGS:
             para = state["paras"][-1] if state["paras"] else None
             expected = list(bookmarks.values())
@@ -344,6 +395,8 @@ def _walk_word_part(root: ET.Element, headings: set, collector: _Collector, wher
     def leave(el):
         if el.tag == _q(WML_NS, "p") and state["paras"]:
             state["paras"].pop()  # back to the paragraph around a text box
+        elif el.tag in picture_containers and state["containers"]:
+            state["containers"].pop()
 
     _walk(root, visit, leave)
 
@@ -351,6 +404,8 @@ def _walk_word_part(root: ET.Element, headings: set, collector: _Collector, wher
 def read_docx(path: str) -> DocumentEquations:
     from . import wordmarks
     collector = _Collector()
+    pictures: list = []
+    media_cache: Dict[str, Optional[str]] = {}
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         headings = _heading_styles(z)
@@ -360,14 +415,21 @@ def read_docx(path: str) -> DocumentEquations:
             # Custom XML is optional. Ordinary Word equations are still readable without it.
             records = None
         numbers = {"_MSEq%d" % r.n: r.numbers for r in records or [] if r.numbers}
-        _walk_word_part(_parse(z.read("word/document.xml")), headings, collector, numbers=numbers)
+        _walk_word_part(_parse(z.read("word/document.xml")), headings, collector, numbers=numbers,
+                        z=z, names=names, targets=_targets(z, "word/document.xml"),
+                        pictures=pictures, media_cache=media_cache)
         for part, kind in (("word/footnotes.xml", "footnote"), ("word/endnotes.xml", "endnote")):
             if part not in names:
                 continue
+            part_targets = _targets(z, part)
             for note in _parse(z.read(part)):
                 if note.get(_q(WML_NS, "type")) in ("separator", "continuationSeparator", "continuationNotice"):
                     continue
-                _walk_word_part(note, headings, collector, "%s %s" % (kind, note.get(_q(WML_NS, "id"), "?")), numbers)
+                _walk_word_part(note, headings, collector, "%s %s" % (kind, note.get(_q(WML_NS, "id"), "?")),
+                                numbers, z=z, names=names, targets=part_targets,
+                                pictures=pictures, media_cache=media_cache)
+    if pictures:
+        _resolve_pictures(collector, pictures)
     return collector.result(path)
 
 
@@ -413,13 +475,173 @@ def _picture_text(source: str, template: bool) -> str:
     return text
 
 
+_MISSING_INCLUDE = re.compile(r"^Could not load include file (.+?)(?: at line \d+ column \d+)?$")
+_LATEXIT_ESCAPED_SRC = re.compile(rb"ESannoes(.*?)ESannoesend", re.S)
+_LATEXIT_PLAIN_SRC = re.compile(rb"ESannot(.*?)ESannotend", re.S)
+_LATEXIT_ESCAPED_PRE = re.compile(rb"ESannoep(.*?)ESannoepend", re.S)
+_LATEXIT_PLAIN_PRE = re.compile(rb"ESannop(.*?)ESannopend", re.S)
+_LATEXIT_MODE = re.compile(rb"EEtype(\d+)EEtypeend")
+_CDATA = re.compile(rb"<!\[CDATA\[(.*?)\]\]>", re.S)
+
+
+def _emf_comments(data: bytes) -> bytes:
+    """Concatenated payloads of all EMR_GDICOMMENT (type 70) records in an EMF."""
+    if len(data) < 8:
+        return b""
+    first_type, _ = struct.unpack_from("<II", data, 0)
+    if first_type not in (1, 70):
+        return b""
+    chunks: List[bytes] = []
+    offset, end = 0, len(data)
+    while offset + 8 <= end:
+        rtype, rsize = struct.unpack_from("<II", data, offset)
+        if rsize < 8 or offset + rsize > end:
+            break
+        if rtype == 70 and rsize >= 12:
+            dlen = struct.unpack_from("<I", data, offset + 8)[0]
+            if dlen <= rsize - 12:
+                chunks.append(data[offset + 12:offset + 12 + dlen])
+        if rtype == 14:  # EMR_EOF
+            break
+        offset += rsize
+    return b"".join(chunks)
+
+
+def _latexit_unescape(raw: bytes) -> str:
+    """Decode a plain (non-URL-escaped) LaTeXiT field from Mac Roman and restore ES escapes."""
+    text = raw.decode("mac_roman", "replace")
+    for marker, char in (("ESslash", "\\"), ("ESleftbrack", "{"), ("ESrightbrack", "}"), ("ESdollar", "$")):
+        text = text.replace(marker, char)
+    return text
+
+
+def _latexit_fields(blob: bytes) -> Optional[Tuple[str, str, Optional[int]]]:
+    """(source, preamble, mode) from raw LaTeXiT marker bytes, or None if no source marker is present."""
+    m = _LATEXIT_ESCAPED_SRC.search(blob)
+    if m:
+        source = unquote_to_bytes(m.group(1)).decode("utf-8", "replace")
+    else:
+        m = _LATEXIT_PLAIN_SRC.search(blob)
+        if not m:
+            return None
+        source = _latexit_unescape(m.group(1))
+    mp = _LATEXIT_ESCAPED_PRE.search(blob)
+    if mp:
+        preamble = unquote_to_bytes(mp.group(1)).decode("utf-8", "replace")
+    else:
+        mp = _LATEXIT_PLAIN_PRE.search(blob)
+        preamble = _latexit_unescape(mp.group(1)) if mp else ""
+    mt = _LATEXIT_MODE.search(blob)
+    mode = int(mt.group(1)) if mt else None
+    return source, preamble, mode
+
+
+def _latexit_document(data: bytes) -> Optional[str]:
+    """Build a LaTeX document from a LaTeXiT EMF or PDF media part, or return None if not LaTeXiT."""
+    if data.startswith(b"%PDF"):
+        pdf = data
+    else:
+        comments = _emf_comments(data)
+        pos = comments.find(b"%PDF")
+        if pos < 0:
+            return None
+        pdf = comments[pos:]
+    fields = _latexit_fields(pdf)
+    if fields is None:
+        for match in _CDATA.finditer(pdf):
+            try:
+                decoded = base64.b64decode(match.group(1))
+            except (binascii.Error, ValueError):
+                continue
+            fields = _latexit_fields(decoded)
+            if fields is not None:
+                break
+    if fields is None:
+        return None
+    source, preamble, mode = fields
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    preamble = preamble.replace("\r\n", "\n").replace("\r", "\n")
+    plain = _without_tex_comments(source).strip()
+    if mode == 2:
+        body = source
+    elif not plain:
+        body = source  # empty or comment-only source: do not wrap in an empty math environment
+    elif mode == 4:
+        body = "\\begin{align*}\n%s\n\\end{align*}" % source
+    elif mode == 3:
+        body = source if re.search(r"\\begin\s*\{eqnarray", plain) else "\\begin{eqnarray*}\n%s\n\\end{eqnarray*}" % source
+    elif mode == 1:
+        body = "\\(\n%s\n\\)" % source
+    else:  # mode 0 (display), missing or unknown
+        body = "\\[\n%s\n\\]" % source
+    if not re.search(r"\\documentclass\b", preamble):
+        preamble = ("\\documentclass{article}\n" + preamble).rstrip()
+    return "%s\n\\begin{document}\n%s\n\\end{document}" % (preamble, body)
+
+
+def _is_emf_or_pdf_header(head: bytes) -> bool:
+    if head.startswith(b"%PDF"):
+        return True
+    if len(head) < 8:
+        return False
+    first_type, first_size = struct.unpack_from("<II", head, 0)
+    return first_type in (1, 70) and first_size >= 8
+
+
+def _latexit_media(z: zipfile.ZipFile, names: set, part: str, media_cache: Dict[str, Optional[str]]) -> Optional[str]:
+    """LaTeX document for a media part if it is a LaTeXiT EMF or PDF, cached by part name."""
+    if part not in media_cache:
+        if part not in names:
+            media_cache[part] = None
+        else:
+            try:
+                with z.open(part) as f:
+                    head = f.read(8)
+                    media_cache[part] = _latexit_document(head + f.read()) if _is_emf_or_pdf_header(head) else None
+            except (KeyError, zipfile.BadZipFile):
+                media_cache[part] = None
+    return media_cache[part]
+
+
+def _has_text(node) -> bool:
+    """True if a pandoc JSON AST fragment holds visible non-math text."""
+    if isinstance(node, dict):
+        t = node.get("t")
+        if t == "Math":
+            return False
+        if t == "Str":
+            return bool(node.get("c", "").strip())
+        if t == "Code":
+            return bool(node["c"][1].strip())
+        return _has_text(node.get("c"))
+    if isinstance(node, list):
+        return any(_has_text(item) for item in node)
+    return False
+
+
+def _missing_include_note(files: List[str]) -> str:
+    if len(files) == 1:
+        return r"its \input file %s was not read" % files[0]
+    return r"its \input files %s were not read" % ", ".join(files)
+
+
 def _picture_equations(text: str, notes: List[str], blocks: Optional[list] = None) -> List[Equation]:
     """Read a shape's equations with only that shape's preamble and definitions."""
     warnings, preamble = "", None
     if blocks is None:
         blocks, warnings, preamble = _read_latex_blocks(text, None, notes)
-    notes.extend(line.removeprefix("[WARNING]").strip() for line in warnings.splitlines()
-                 if line.startswith("[WARNING]"))
+    missing_includes: List[str] = []
+    for line in warnings.splitlines():
+        if not line.startswith("[WARNING]"):
+            continue
+        msg = line.removeprefix("[WARNING]").strip()
+        inc = _MISSING_INCLUDE.match(msg)
+        if inc:
+            path = inc.group(1).strip()
+            if path not in missing_includes:
+                missing_includes.append(path)
+        else:
+            notes.append(msg)
     equations: List[Equation] = []
     _collect_math(blocks, equations)
     if not equations:
@@ -436,7 +658,13 @@ def _picture_equations(text: str, notes: List[str], blocks: Optional[list] = Non
             expanded.append(Equation(tex, eq.display))
         notes.extend(n for n in new if n not in notes)
     if not expanded:
-        raise ConversionError("no equations found")
+        suffix = " (%s)" % _missing_include_note(missing_includes) if missing_includes else ""
+        if not equations and _has_text(blocks):
+            notes.append("text, no equation" + suffix)
+            return []
+        raise ConversionError("no equations found" + suffix)
+    if missing_includes:
+        notes.append(_missing_include_note(missing_includes))
     return expanded
 
 
@@ -477,7 +705,7 @@ def _picture_blocks(texts):
 
 def _resolve_pictures(collector, pictures):
     """Read each distinct source once and put its equations back among the native equations."""
-    keys = list(dict.fromkeys(key for _, key, _, _ in pictures))
+    keys = list(dict.fromkeys(key for _, key, _, _, _ in pictures))
     cache = {}
     for i in range(0, len(keys), 256):  # keep the file list within Windows' command line limit
         texts = {}
@@ -499,12 +727,12 @@ def _resolve_pictures(collector, pictures):
     written = compat._NOTES["written"].split("%s")[0]
     entries = []
     last = 0
-    for index, key, where, name in pictures:
+    for index, key, where, context, name in pictures:
         entries.extend(collector.entries[last:index])
         last = index
         equations, notes = cache[key]
         for eq in equations:
-            entries.append(Found(Equation(eq.tex, eq.display), where, name))
+            entries.append(Found(Equation(eq.tex, eq.display), where, context))
         for note in notes:
             if not note.startswith(written):
                 collector.notes.append("%s: %s" % (where + (" " + name if name else ""), note))
@@ -513,6 +741,22 @@ def _resolve_pictures(collector, pictures):
 
 _SHAPES = {_q(P_NS, name) for name in ("pic", "grpSp", "sp")}
 _TAG_REF = "*/%s/%s/%s" % (_q(P_NS, "nvPr"), _q(P_NS, "custDataLst"), _q(P_NS, "tags"))
+
+
+def _find_blip(el: ET.Element) -> Optional[ET.Element]:
+    """First a:blip inside `el` along active markup-compatibility branches."""
+    found: List[ET.Element] = []
+
+    def visit(child):
+        if found:
+            return False
+        if child.tag == _q(A_NS, "blip"):
+            found.append(child)
+            return False
+        return True
+
+    _walk(el, visit)
+    return found[0] if found else None
 
 
 def _read_picture(z: zipfile.ZipFile, shape: ET.Element, tag_paths: Dict[str, str], where: str,
@@ -539,19 +783,32 @@ def _read_picture(z: zipfile.ZipFile, shape: ET.Element, tag_paths: Dict[str, st
     collector.pictures[addin] = collector.pictures.get(addin, 0) + 1
     location = "%s (%s)" % (where, addin)
     template = addin == "TeXPoint" and tags.get("TEXPOINT", "").strip().lower() == "template"
-    pictures.append((len(collector.entries), (source, template), location, name))
+    pictures.append((len(collector.entries), (source, template), location, name, name))
     return True
 
 
 def _walk_slide_part(z: zipfile.ZipFile, root: ET.Element, targets: List[Tuple[str, str, str]], where: str,
-                     collector: _Collector, pictures: list, notes: bool = False) -> None:
+                     collector: _Collector, pictures: list, notes: bool = False,
+                     names: set = frozenset(), media_cache: Optional[Dict[str, Optional[str]]] = None) -> None:
     state = {"paras": []}
+    rel_paths = {rid: target for rid, _, target in targets}
     tag_paths = {rid: target for rid, kind, target in targets if kind == R_NS + "/tags"}
 
     def visit(el):
         if el.tag in _SHAPES and _read_picture(z, el, tag_paths, where, collector, pictures):
-            if el.tag == _q(P_NS, "grpSp"):
-                return False  # the children draw the tagged group's equation
+            if el.tag in (_q(P_NS, "grpSp"), _q(P_NS, "pic")):
+                return False  # the children draw the tagged group's equation; a tagged pic is already handled
+        if el.tag == _q(P_NS, "pic") and media_cache is not None:
+            blip = _find_blip(el)
+            rid = blip.get(_q(R_NS, "embed")) if blip is not None else None
+            part = rel_paths.get(rid or "")
+            doc = _latexit_media(z, names, part, media_cache) if part else None
+            if doc is not None:
+                props = el.find("*/" + _q(P_NS, "cNvPr"))
+                name = _shorten(props.get("name", "")) if props is not None else ""
+                collector.pictures["LaTeXiT"] = collector.pictures.get("LaTeXiT", 0) + 1
+                pictures.append((len(collector.entries), (doc, False), "%s (LaTeXiT)" % where, name, name))
+            return False
         if el.tag == _q(P_NS, "sp") and notes:
             ph = el.find(".//" + _q(P_NS, "ph"))
             if ph is None or ph.get("type") != "body":
@@ -578,7 +835,8 @@ def _walk_slide_part(z: zipfile.ZipFile, root: ET.Element, targets: List[Tuple[s
 
 def read_pptx(path: str) -> DocumentEquations:
     collector = _Collector()
-    pictures = []
+    pictures: list = []
+    media_cache: Dict[str, Optional[str]] = {}
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         for number, slide in enumerate(_slide_paths(z), 1):
@@ -593,11 +851,11 @@ def read_pptx(path: str) -> DocumentEquations:
                     break
             where = "slide %d" % number + (": " + title if title else "")
             targets = _targets(z, slide)
-            _walk_slide_part(z, root, targets, where, collector, pictures)
+            _walk_slide_part(z, root, targets, where, collector, pictures, names=names, media_cache=media_cache)
             for _, kind, target in targets:
                 if kind.endswith("/notesSlide") and target in names:
                     _walk_slide_part(z, _parse(z.read(target)), _targets(z, target), "slide %d notes" % number,
-                                     collector, pictures, notes=True)
+                                     collector, pictures, notes=True, names=names, media_cache=media_cache)
     if pictures:
         _resolve_pictures(collector, pictures)
     return collector.result(path)

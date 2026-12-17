@@ -57,16 +57,19 @@ figure, so one goes in only when a PNG or JPEG of the same name is beside it, an
 named), tables and sections as pandoc converts them, and a command pandoc does not know is left out,
 as in pandoc's own conversions (`\pageref` and `\nameref` among them).
 
-## Slides made with IguanaTeX or TeXPoint
+## IguanaTeX, TeXPoint or LaTeXiT
 
-Many lecture decks hold their equations as pictures made by the PowerPoint add-ins IguanaTeX or
-TeXPoint, which keep the LaTeX source inside the slide. **Open file…** on such a `.pptx` (or
-`mathshuttle extract deck.pptx`) lists those equations too, with the native ones, in slide order, located
-as "slide 3: Title (IguanaTeX)". Each equation comes with the macros of its own picture written out
-(IguanaTeX keeps a whole LaTeX document per picture, its `\newcommand`s included), so it can be copied
-into Word or PowerPoint as a native equation, or exported, without that preamble. A note says how many
-such pictures the deck has, and names any whose LaTeX could not be read. LaTeXiT pictures and
-MathType objects cannot be read.
+Many lecture decks and Word files hold their equations as pictures made by IguanaTeX, TeXPoint or
+LaTeXiT, which keep the LaTeX source inside the file. **Open file…** (or
+`mathshuttle extract FILE`) lists those equations too, with the native ones, in document order,
+located as "slide 3: Title (IguanaTeX)" or "slide 3: Title (LaTeXiT)" (and under the heading or
+footnote in a `.docx`). Each equation comes with the macros of its own picture written out
+(IguanaTeX and LaTeXiT keep a whole LaTeX preamble per picture, its `\newcommand`s included), so it
+can be copied into Word or PowerPoint as a native equation, or exported, without that preamble. For
+LaTeXiT, PDF drags in Mac PowerPoint and Word (stored as embedded EMF or PDF pictures) are read;
+PNG, JPEG and SVG exports are not. A note says how many such pictures the file has, reports any
+that hold text with no equation, and names any whose LaTeX could not be read. MathType objects
+cannot be read.
 
 ## A Word file that came back: compare it with the paper
 
