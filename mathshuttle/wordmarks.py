@@ -12,7 +12,8 @@ from pathlib import Path
 
 from . import __version__, compat, documents, wordmath
 from .convert import tidied_batch
-from .pandoc_engine import ConversionError, Equation, _collect_math, _run, markdown_blocks, markdown_maths
+from .pandoc_engine import (ConversionError, Equation, _collect_math, _read_json, _run, markdown_blocks,
+                            markdown_maths)
 from .texsource import Original, SourceTree, _DELIMITERS, _dollar_spans, _pattern, _same_source
 from .wordmath import W
 
@@ -87,16 +88,53 @@ def raw_equations(text, fmt, folder=None):
     return raw, sections
 
 
-def match_sources(maths, raw):
+def _bare(tex):
+    return "".join(tex.split())
+
+
+def _expands_to(pairs, definitions):
+    """For each (source, equation) pair: whether pandoc, given the definitions as written, reads the source
+    as that equation. One pandoc run for all of them; a failed run confirms only identical pairs."""
+    same = [_bare(source.tex) == _bare(eq.tex) for source, eq in pairs]
+    todo = [i for i, ok in enumerate(same) if not ok]
+    if not todo or not definitions:
+        return same
+    bodies = []
+    for i in todo:
+        body = pairs[i][0].tex
+        env = re.fullmatch(r"\s*\\begin\s*\{([a-zA-Z]+\*?)\}[\s\S]*\\end\s*\{\1\}\s*", body)
+        bodies.append(body if env and env.group(1) in compat._PANDOC_MATH_ENVS else "\\[" + body + "\n\\]")
+    text = "\n".join(definitions) + "\n\n" + "\n\n".join(bodies)
+    try:
+        eqs = _read_json("latex", text.encode("utf-8"), sandbox=True)
+    except ConversionError:
+        return same
+    if len(eqs) == len(todo):
+        for i, eq in zip(todo, eqs):
+            same[i] = _bare(eq.tex) == _bare(pairs[i][1].tex)
+    return same
+
+
+def match_sources(maths, raw, definitions=None):
+    """The source as written of each equation, or the equation itself. With `definitions` (the macro
+    definitions as written), a source is kept only if it expands to its equation: a wrong pairing then
+    costs the macro spelling, never the maths."""
     expanded = [Equation(eq.tex, eq.display) for eq in maths]
     matched = documents._matched(expanded, raw)
+    # A macro can expand to an entire formula, leaving no common letters for _matched.
+    fallback = [raw[i] if len(expanded) == len(raw) and eq.display == raw[i].display else None
+                for i, eq in enumerate(expanded)]
+    if definitions is not None:
+        pairs = [(m, eq) for m, eq in zip(matched + fallback, expanded + expanded) if m is not None]
+        verdict = iter(_expands_to(pairs, definitions))
+        matched, fallback = [[m if m is not None and next(verdict) else None for m in found]
+                             for found in (matched, fallback)]
     used = {id(m) for m in matched if m is not None}
-    for i, eq in enumerate(expanded):
+    for i, candidate in enumerate(fallback):
         # One source per equation: a second use would put the wrong LaTeX in its place.
-        if (matched[i] is None and len(expanded) == len(raw) and eq.display == raw[i].display
-                and id(raw[i]) not in used):
-            # A macro can expand to an entire formula, leaving no common letters for _matched.
-            matched[i] = raw[i]
+        if matched[i] is None and candidate is not None and id(candidate) not in used:
+            matched[i] = candidate
+            used.add(id(candidate))
     return [candidate or eq for candidate, eq in zip(matched, expanded)]
 
 
@@ -210,12 +248,18 @@ class _Sources(list):
         self.hashes = {Path(os.path.relpath(p, tree.folder)).as_posix(): value for p, value in tree.digests.items()}
 
 
+def _definitions(texts):
+    """The macro definitions as written (\\DeclareMathOperator too), for pandoc to read them as it read the text."""
+    return [text[d.span[0]:d.span[1]] if d.span[1] > d.span[0] else d.source
+            for text in texts for d in compat.parse_definitions(text)[0]]
+
+
 def unexpanded(maths, text, fmt, folder=None):
     """Recover macro calls expanded by pandoc when reading a passage or an equation list."""
     if not maths or not compat.parse_definitions(text)[0]:
         return maths
     raw, _ = raw_equations(text, fmt, folder)
-    return match_sources(maths, raw)
+    return match_sources(maths, raw, _definitions([text]))
 
 
 def sources(path, prep, passage="", fmt="latex"):
@@ -238,7 +282,9 @@ def sources(path, prep, passage="", fmt="latex"):
     headings = {id(eq): heading for eq, heading in zip(raw, sections)}
     traced = _trace_sources(tree, prep.maths, raw) if fmt == "latex" else {}
     originals = _Sources(tree)
-    for i, source in enumerate(match_sources(prep.maths, raw)):
+    # A .tex paper's sources are found in the files themselves (_trace_sources).
+    definitions = _definitions(tree.text.values()) if fmt == "markdown" else None
+    for i, source in enumerate(match_sources(prep.maths, raw, definitions)):
         original = Original(i + 1, source.tex, source.display, headings.get(id(source), ""))
         original.numbers = numbers(i)
         if i in traced:

@@ -339,6 +339,34 @@ def test_recall_does_not_give_a_variable_an_earlier_macro_equation(tmp_path):
     assert re.findall(r"\$+([^$]+)\$+", docx_to_markdown(listing)[0]) == [r"n \in \N", "n"]
 
 
+@pytest.mark.parametrize("text,expected", [
+    # another kind of equation (a matrix from a macro) stops the pairing by position
+    (r"\newcommand{\N}{\mathbb{N}}" "\n" r"\newcommand{\col}[2]{\begin{pmatrix}#1\\#2\end{pmatrix}}" "\n\n"
+     r"Let $n \in \N$. We proceed by induction on $n$. Start with $\col{1}{0}$.",
+     [r"n \in \N", "n", r"\col{1}{0}"]),
+    # a macro in the prose makes an equation of its own
+    (r"\newcommand{\N}{\mathbb{N}}" "\n" r"\newcommand{\R}{\ensuremath{\mathbb{R}}}" "\n\n"
+     r"Work over \R{}. Let $n \in \N$. We proceed by induction on $n$.",
+     [r"\mathbb{R}", r"n \in \mathbb{N}", "n"]),
+    (r"\DeclareMathOperator{\tr}{tr}" "\n" r"\def\eps{\varepsilon}" "\n\n" r"Take $\tr(A) \le \eps$ and $\eps$.",
+     [r"\tr(A) \le \eps", r"\eps"]),
+])
+def test_recalled_sources_expand_to_their_equations(tmp_path, text, expected):
+    passage = tmp_path / "passage.docx"
+    passage_to_word(text, str(passage), pictures=False)
+    assert re.findall(r"\$([^$]+)\$", docx_to_markdown(passage)[0]) == expected
+
+
+def test_title_equation_does_not_shift_an_equation_list(tmp_path):
+    paper, listing = tmp_path / "same.tex", tmp_path / "list.docx"
+    paper.write_text("\n".join([r"\documentclass{article}", r"\newcommand{\R}{\ensuremath{\mathbb{R}}}",
+                                r"\title{The equation $x^2+1=0$}", r"\begin{document}", r"\maketitle",
+                                r"Choose $a$ and $b$ in $\mathbb{R}$. Is \R{} algebraically closed?",
+                                r"\end{document}"]), encoding="utf-8")
+    documents.write_docx(documents.read_document(str(paper)), str(listing))
+    assert re.findall(r"\$+([^$]+)\$+", docx_to_markdown(listing)[0]) == ["a", "b", r"\mathbb{R}", r"\mathbb{R}"]
+
+
 def test_picture_equation_from_a_passage(tmp_path, monkeypatch):
     from mathshuttle import preview
     png = Path("docs/images/window.png").resolve()
