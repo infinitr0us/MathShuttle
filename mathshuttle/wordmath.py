@@ -80,6 +80,11 @@ def revision_view(el, accept=True):
         if (node.tag == M + "r" and not any(t.text for t in new.iter(M + "t"))
                 and node.find(".//" + M + "t") is not None):
             return []
+        # Some editors mark only the deleted text of a structure. Preserve empty
+        # argument slots of surviving structures, but discard the deleted shell.
+        if (accept and node.tag in _VISIBLE and new.find(".//" + M + "t") is None
+                and node.find(".//" + W + "delText") is not None):
+            return []
         if (node.tag.startswith(M) and not any((t.text or "").strip() for t in new.iter(M + "t"))
                 and any(c.tag in dropped for c in node.iterfind("%sPr/%sctrlPr/*" % (node.tag, M)))):
             # A structure deleted (or inserted) as a whole: Word marks it in its own properties, and
@@ -95,52 +100,62 @@ _MARKERS = frozenset(W + t for t in ("bookmarkStart", "bookmarkEnd", "commentRan
                                      "proofErr", "permStart", "permEnd"))
 
 
+def _take_number(row, expected, margin):
+    """Remove only a recognised trailing number, including marks split across runs."""
+    texts = []
+    for run in reversed(row):
+        if run.tag in _MARKERS or (run.tag == W + "r" and run.find(W + "commentReference") is not None):
+            continue
+        if run.tag != M + "r" or run.find(M + "rPr/" + M + "nor") is not None:
+            break
+        texts[:0] = list(run.iter(M + "t"))
+    value = "".join(t.text or "" for t in texts)
+    mark = re.search(r"#(\([A-Za-z0-9.'\u2032\u2033-]{1,32}\))\Z", value)
+    # Without a margin array, only take a numeric mark on a display, never e.g. #(A).
+    if not margin and not (mark and re.search(r"\d", mark[1])):
+        return None
+    if not mark:
+        # Word-authored tags like #(100%) and #A_1, but not literal #S or #(x+y).
+        mark = re.search(r"#(\(\d+%\)|[A-Za-z]+_\d+)\Z", value)
+    if not mark:
+        # Other tags (including starred ones and P(t)) must match the export.
+        mark = re.search(r"#(\((?:[^#()]|\([^#()]*\)){1,32}\)|(?:[^#()]|\([^#()]*\)){1,32})\Z", value)
+        if not mark or mark[1] not in expected:
+            return None
+    remaining = mark.start()
+    for t in texts:
+        old = t.text or ""
+        t.text = old[:remaining]
+        remaining = max(0, remaining - len(old))
+    for run in row.findall(M + "r"):
+        if not any(t.text for t in run.iter(M + "t")):
+            row.remove(run)
+    return mark[1]
+
+
 def strip_numbers(math, expected=(), per_row=None):
-    """Remove trailing number marks from equation-array rows, including marks split across runs.
-    `per_row`, a list: gets each row's number, None for a row without one."""
+    """Remove trailing number marks from equation-array rows and direct display equations.
+    'per_row', a list: gets each row's number, None for a row without one."""
     numbers = []
+    display = math.tag == M + "oMathPara"
     for formula in math.iter(M + "oMath"):
+        if display:
+            direct = _take_number(formula, expected, False)
+            if direct:
+                numbers.append(direct)
+                if per_row is not None:
+                    per_row.append(direct)
         for array in formula.findall(M + "eqArr"):
-            if array.find(M + "eqArrPr/" + M + "maxDist") is None:
+            margin = array.find(M + "eqArrPr/" + M + "maxDist") is not None
+            if not margin and not display:
                 continue
             rows = array.findall(M + "e")
-            marked = False
-            for row in rows:
-                texts = []
-                for run in reversed(row):
-                    if run.tag in _MARKERS or (run.tag == W + "r" and run.find(W + "commentReference") is not None):
-                        continue  # a comment or bookmark that ends inside the equation
-                    if run.tag != M + "r":
-                        break
-                    texts[:0] = list(run.iter(M + "t"))
-                value = "".join(t.text or "" for t in texts)
-                mark = re.search(r"#(\([A-Za-z0-9.'\u2032\u2033-]{1,32}\))\Z", value)
-                if not mark:
-                    # any other tag the export wrote, such as \tag{*}
-                    mark = re.search(r"#(\((?:[^#()]|\([^#()]*\)){1,32}\))\Z", value)  # \tag{P(t)} too
-                    if mark and mark[1] not in expected:
-                        mark = None
-                if not mark:
-                    # a \tag*{...}, printed without parentheses: only the export's own (P(t) too)
-                    mark = re.search(r"#((?:[^#()]|\([^#()]*\)){1,32})\Z", value)
-                    if mark and mark[1] not in expected:
-                        mark = None
-                if per_row is not None:
-                    per_row.append(mark[1] if mark else None)
-                if not mark:
-                    continue
-                numbers.append(mark[1])
-                marked = True
-                remaining = mark.start()
-                for t in texts:
-                    old = t.text or ""
-                    t.text = old[:remaining]
-                    remaining = max(0, remaining - len(old))
-                for run in row.findall(M + "r"):
-                    if not any(t.text for t in run.iter(M + "t")):
-                        row.remove(run)
-            if not marked:
+            marks = [_take_number(row, expected, margin) for row in rows]
+            if per_row is not None and (margin or any(marks)):
+                per_row.extend(marks)
+            if not any(marks):
                 continue
+            numbers.extend(n for n in marks if n)
             # the alignment points the export wrote (Word 365 adds its fonts, w:rPr, when it saves);
             # a literal \& has maths properties (m:rPr) and stays
             points = [c for c in rows[0] if c.tag == M + "r" and c.find(M + "rPr") is None

@@ -1,0 +1,440 @@
+"""Word passages through the public Markdown command, including real Word revisions."""
+import json
+import re
+import time
+import zipfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from mathshuttle.__main__ import main
+from mathshuttle import documents, pandoc_engine
+from mathshuttle.markdown import docx_to_markdown
+from mathshuttle.pandoc_engine import _collect_math, _omml_docx, _run
+from mathshuttle.wordexport import document_to_word, passage_to_word
+from mathshuttle.wordmath import M, W
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def command(path, capsys, *options):
+    assert main(["markdown", str(path), *map(str, options)]) == 0
+    return capsys.readouterr()
+
+
+def rewrite(src, dest, edit):
+    with zipfile.ZipFile(src) as before, zipfile.ZipFile(dest, "w") as after:
+        for entry in before.infolist():
+            data = before.read(entry)
+            if entry.filename == "word/document.xml":
+                root = ET.fromstring(data)
+                edit(root)
+                data = ET.tostring(root, encoding="utf-8")
+            after.writestr(entry, data)
+
+
+@pytest.mark.parametrize("name,changed", [("exported", ""), ("returned-edits", "gradient"),
+                                          ("returned-deleted-comment", "energy")])
+def test_word_revisions_and_numbered_rows(name, changed, capsys):
+    result = command(FIX / "word_roundtrip" / (name + ".docx"), capsys)
+    text = result.out
+    assert not result.err
+    assert text.index("# Model") < text.index("The loss is") < text.index("and its gradient") < text.index("# Bounds")
+    assert text.index("For all $") < text.index("and finally") < text.index("which ends the section.")
+    assert "Should this be" not in text and "_MSEq" not in text and r"\#" not in text
+    assert r"\tag{1}" in text and r"\tag{2}" in text
+    assert (r"\frac{4}{N}" in text) == (changed == "gradient")
+    assert (r"\tag{5}" in text) == (changed != "energy")
+    if changed == "gradient":
+        assert "a=b-c" in text.replace(" ", "")
+        assert re.search(r"x\^\{?2\}? \+ y\^\{?2", text)
+    else:
+        assert r"\begin{align*}" in text
+        assert re.search(r"b \+ c\s*\\tag\{3\}", text)
+        assert re.search(r"e \+ f\s*\\tag\{4\}", text)
+    if changed == "energy":
+        assert re.search(r"a\^\{?2\}? \+ b\^\{?2", text)
+
+
+def test_whole_file_source_recovery_and_word_edit(tmp_path, capsys):
+    paper, sent = tmp_path / "paper.tex", tmp_path / "sent.docx"
+    paper.write_text(r"""\documentclass{article}
+\newcommand{\RR}{\mathbb{R}}
+\begin{document}
+First \(x  \in \RR\). Next $y\in\RR$.
+\begin{equation} v  = x + 1 \label{eq:one} \end{equation}
+\end{document}""", encoding="utf-8")
+    document_to_word(str(paper), str(sent))
+    edited = tmp_path / "edited.docx"
+
+    def change(root):
+        t = next(t for t in root.iter(M + "t") if t.text == "y")
+        t.text = "z"
+
+    rewrite(sent, edited, change)
+    out = tmp_path / "draft.md"
+    result = command(edited, capsys, "-o", out)
+    assert not result.out and not result.err
+    text = out.read_bytes().decode("utf-8")
+    assert r"First $x  \in \RR$" in text
+    assert re.search(r"\$z\s*\\in\s*\\mathbb\{R\}\$", text)
+    assert r"v  = x + 1" in text and r"\tag{1}" in text
+    assert r"\label" not in text and r"\begin{equation}" not in text
+
+
+def test_prose_lists_table_link_note_and_dollars(tmp_path, capsys):
+    paper, docx = tmp_path / "paper.md", tmp_path / "paper.docx"
+    paper.write_text(r"""# Budget
+
+**Bold** and *italic*, [link](https://example.org/a). Pay \$5 to \$8 for $x$.[^n]
+
+1. First
+    - Nested $y$
+2. Last
+
+| Key | Value |
+|-----|-------|
+| A   | $z$   |
+
+[^n]: The note has $q$.
+""", encoding="utf-8")
+    document_to_word(str(paper), str(docx))
+    result = command(docx, capsys)
+    text = result.out
+    assert not result.err
+    assert "# Budget" in text and "**Bold**" in text and "*italic*" in text
+    assert "[link](https://example.org/a)" in text and r"Pay \$5 to \$8 for $x$." in text
+    assert re.search(r"1\.\s+First\n\s+[-*]\s+Nested \$y\$\n2\.\s+Last", text)
+    assert re.search(r"\|\s*A\s*\|\s*\$z\$\s*\|", text)
+    assert text.count("$q$") == 1 and re.search(r"\[\^[^\]]+\]:\s+The note has \$q\$", text)
+
+
+def test_real_word_edits_with_current_source_records(tmp_path, capsys):
+    # The captured Word files predate source keys. Use the current records for that same paper.
+    returned = tmp_path / "returned.docx"
+    sent = tmp_path / "sent.docx"
+    document_to_word(str(FIX / "word_roundtrip/paper.tex"), str(sent))
+    with zipfile.ZipFile(sent) as source, zipfile.ZipFile(FIX / "word_roundtrip/returned-edits.docx") as edited:
+        with zipfile.ZipFile(returned, "w") as out:
+            for entry in edited.infolist():
+                data = source.read(entry.filename) if entry.filename == "customXml/item1.xml" else edited.read(entry)
+                out.writestr(entry, data)
+    result = command(returned, capsys)
+    assert not result.err and r"$x \in \R^n$" in result.out
+    assert r"\frac{1}{N} \sum_{i=1}^{N}" in result.out and r"\frac{4}{N}" in result.out
+    assert r"E = m c^2 \tag{5}" in result.out
+
+
+def test_older_source_records_preserve_spelling_and_control_word_edits(tmp_path):
+    paper, docx, old = (tmp_path / n for n in ("source.tex", "new.docx", "old.docx"))
+    paper.write_text(r"""First $S_0 \rightarrow S_n$. Compare $\sin h$ and $\sinh$.
+Use $\mathrm{ABC}_t$ and
+\begin{align} a_i &= b_i & c_i &= d_i \end{align}""", encoding="utf-8")
+    document_to_word(str(paper), str(docx))
+    with zipfile.ZipFile(docx) as src, zipfile.ZipFile(old, "w") as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename == "customXml/item1.xml":
+                root = ET.fromstring(data)
+                del root.attrib["files"]
+                for eq in root:
+                    eq.set("key", eq.get("key").replace(" ", ""))
+                # The early writer grouped an upright base and flattened single-row arrays.
+                root[3].set("key", r"{\mathrm{ABC}}_{t}")
+                root[4].set("key", r"a_{i}=b_{i}c_{i}=d_{i}")
+                data = ET.tostring(root)
+            dst.writestr(item, data)
+
+    def edit(root):
+        _, first, second, *_ = root.iter(M + "oMath")
+        first[:] = list(second)
+
+    rewrite(old, docx, edit)
+    text, _ = docx_to_markdown(docx)
+    assert r"$S_0 \rightarrow S_n$" in text
+    assert text.count(r"$\sinh$") == 2
+    assert r"$\mathrm{ABC}_t$" in text
+    assert r"a_i &= b_i & c_i &= d_i" in text
+
+
+def test_bookmark_at_start_of_list_does_not_turn_math_into_code(tmp_path):
+    source, path = tmp_path / "list.docx", tmp_path / "edited.docx"
+    source.write_bytes(_run(["-f", "markdown", "-t", "docx", "-o", "-"],
+                            b"1. []{#step} The first term $x$\n2. The second term\n")[0])
+
+    def display(root):
+        p = next(root.iter(W + "p"))
+        eq = p.find(M + "oMath")
+        p.remove(eq)
+        ET.SubElement(p, M + "oMathPara").append(eq)
+
+    rewrite(source, path, display)
+    text, _ = docx_to_markdown(path)
+    ast, _ = _run(["-f", "gfm+tex_math_dollars", "-t", "json"], text.encode("utf-8"))
+    maths = []
+    _collect_math(json.loads(ast)["blocks"], maths)
+    assert len(maths) == 1 and maths[0].tex == "x" and maths[0].display
+
+
+def test_heading_link_and_image_alt_text(tmp_path, capsys):
+    path = tmp_path / "heading.docx"
+    path.write_bytes(_run(["-f", "markdown", "-t", "docx", "-o", "-"],
+                          b"# Loss $x$ {#loss}\n\n[Jump](#loss). See ![my plot](docs/images/window.png).")[0])
+    result = command(path, capsys)
+    assert not result.err and re.search(r"# Loss \$x\$", result.out) and "See my plot." in result.out
+    target = re.search(r"\[Jump\]\(#([^)]+)\)", result.out)[1]
+    assert target == "loss-x" and "{#" not in result.out
+
+
+def test_unsupported_math_stays_in_place_among_accepted_text(tmp_path, capsys):
+    path = tmp_path / "broken-equation.docx"
+    broken = "<m:oMath><m:unknown><m:r><m:t>lost</m:t></m:r></m:unknown></m:oMath>"
+    deleted = "<m:oMath><m:r><w:del><m:t>gone</m:t></w:del></m:r></m:oMath>"
+    path.write_bytes(_omml_docx([
+        '<w:r><w:t>before</w:t></w:r><w:del><w:r><w:delText>old</w:delText></w:r></w:del>'
+        + broken + deleted + '<w:moveFrom><w:r><w:t>away</w:t></w:r></w:moveFrom>'
+        '<w:moveTo><w:r><w:t>after</w:t></w:r></w:moveTo>',
+        '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>']))
+    result = command(path, capsys)
+    assert result.out.index("before") < result.out.index("lost") < result.out.index("after") < result.out.index("$x$")
+    assert all(word not in result.out for word in ("gone", "old", "away"))
+    assert "warning" in result.err.lower() and "equation" in result.err.lower()
+
+
+def test_consecutive_displays_and_deleted_paragraph_mark(tmp_path, capsys):
+    eq = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"
+    path = tmp_path / "displays.docx"
+    path.write_bytes(_omml_docx([
+        '<w:pPr><w:rPr><w:del/></w:rPr></w:pPr><w:r><w:t>Start </w:t></w:r>',
+        '<w:r><w:t>here</w:t></w:r><m:oMathPara>' + eq * 2 + '</m:oMathPara><w:r><w:t>End</w:t></w:r>']))
+    result = command(path, capsys)
+    assert re.split(r"\n\s*\n", result.out.strip()) == ["Start here", "$$x$$", "$$x$$", "End"]
+
+
+def test_deleted_shell_and_legacy_object(tmp_path, capsys):
+    path = tmp_path / "old-editor.docx"
+    gone = "<m:r><w:del><w:delText>y</w:delText></w:del></m:r>"
+    path.write_bytes(_omml_docx([
+        "<m:oMath><m:f><m:num>" + gone + "</m:num><m:den>" + gone + "</m:den></m:f></m:oMath>",
+        '<w:r><w:object><o:OLEObject xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'ProgID="Equation.3"/></w:object></w:r>']))
+    result = command(path, capsys)
+    assert "$" not in result.out
+    assert "Equation Editor" in result.out and "Equation Editor" in result.err
+    assert result.err.lower().count("warning") == 1
+
+
+def test_complex_table_keeps_math_as_latex(tmp_path):
+    path = tmp_path / "table.docx"
+    path.write_bytes(_omml_docx([
+        '</w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>First</w:t></w:r></w:p>'
+        '<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:tc></w:tr></w:tbl><w:p>']))
+    text, warnings = docx_to_markdown(path)
+    assert not warnings and text.index("First") < text.index("$x$")
+
+
+def test_readable_main_story_in_a_partial_package(tmp_path, capsys):
+    path = tmp_path / "partial.docx"
+    with zipfile.ZipFile(FIX / "documents/sample.docx") as source, zipfile.ZipFile(path, "w") as target:
+        target.writestr("word/document.xml", source.read("word/document.xml"))
+    result = command(path, capsys)
+    assert "The loss uses $" in result.out and r"\mathrm{OOD}" in result.out
+
+
+def test_table_with_vertical_bars_survives_github_markdown(tmp_path):
+    path = tmp_path / "bars.docx"
+    path.write_bytes(_run(["-f", "markdown", "-t", "docx", "-o", "-"],
+                          b"| Absolute | Next |\n|---|---|\n| $|x|$ | $y$ |\n| $P(A|B)$ | $\\|v\\|$ |\n")[0])
+    text, warnings = docx_to_markdown(path)
+    maths = []
+    ast, _ = _run(["-f", "gfm+tex_math_dollars", "-t", "json"], text.encode("utf-8"))
+    blocks = json.loads(ast)["blocks"]
+    assert not warnings and [b["t"] for b in blocks] == ["Table"]
+    _collect_math(blocks, maths)
+    assert [eq.tex for eq in maths[:3]] == ["|x|", "y", "P(A|B)"]
+    assert len(maths) == 4 and re.fullmatch(r"\\Vert\s+v\s*\\Vert", maths[3].tex)
+
+
+def test_merged_table_and_nested_table(tmp_path):
+    html = (b'<table><thead><tr><th colspan="2">Summary</th></tr></thead>'
+            b'<tbody><tr><td>Item</td><td><math><mi>y</mi></math></td></tr></tbody></table>')
+    path = tmp_path / "merged.docx"
+    path.write_bytes(_run(["-f", "html", "-t", "docx", "-o", "-"], html)[0])
+    text, _ = docx_to_markdown(path)
+    assert text.startswith("|") and "Summary" in text and "$y$" in text
+    nested = b"<table><tr><td><p>Start</p>" + html + b"</td></tr></table>"
+    path.write_bytes(_run(["-f", "html", "-t", "docx", "-o", "-"], nested)[0])
+    text, notes = docx_to_markdown(path)
+    assert notes and text.index("Start") < text.index("Summary") < text.index("$y$")
+
+
+def test_number_on_its_own_row_and_direct_display_number(tmp_path, capsys):
+    path = tmp_path / "numbers.docx"
+    row = "<m:e><m:r><m:t>%s</m:t></m:r></m:e>"
+    array = "<m:eqArr>" + row % "a&amp;=b" + row % "c&amp;=d#(7)" + "</m:eqArr>"
+    direct = "<m:r><m:t>x#(App.</m:t></m:r><m:r><m:t>2)</m:t></m:r>"
+    path.write_bytes(_omml_docx(["<m:oMathPara><m:oMath>" + body + "</m:oMath></m:oMathPara>"
+                                 for body in (array, direct)]))
+    result = command(path, capsys)
+    assert "#" not in result.out and r"\tag{App.2}" in result.out
+    assert re.search(r"d\s*\\tag\{7\}", result.out)
+
+
+def test_same_file_is_safe(tmp_path, capsys):
+    path = tmp_path / "notes.docx"
+    data = _omml_docx(["<w:r><w:t>Keep this</w:t></w:r>"])
+    path.write_bytes(data)
+    assert main(["markdown", str(path), "-o", str(path)]) == 1
+    assert capsys.readouterr().err and path.read_bytes() == data
+
+
+def test_passage_recall(tmp_path):
+    passage = tmp_path / "notes.docx"
+    passage_to_word("First $u  +  1$, then $u+1$.", str(passage))
+    assert "First $u  +  1$, then $u+1$." in docx_to_markdown(passage)[0]
+
+
+def test_equation_list_recall(tmp_path):
+    paper, equations = tmp_path / "source.tex", tmp_path / "list.docx"
+    paper.write_text(r"\newcommand{\Reals}{\mathbb{R}}" "\n" r"Take $x  \in \Reals$.", encoding="utf-8")
+    documents.write_docx(documents.read_document(str(paper)), str(equations))
+    assert r"$x  \in \Reals$" in docx_to_markdown(equations)[0]
+
+
+def test_picture_equation_from_a_passage(tmp_path, monkeypatch):
+    from mathshuttle import preview
+    png = Path("docs/images/window.png").resolve()
+    monkeypatch.setattr(preview, "render_picture", lambda *a: (str(png), 0.4, 0.2))
+    path = tmp_path / "picture.docx"
+    passage_to_word(r"Use $\ce{H2O}$ here. Then \[\ce{CO2}\tag{A}\]", str(path))
+    text, warnings = docx_to_markdown(path)
+    assert r"Use $\ce{H2O}$ here." in text
+    assert r"$$\ce{CO2} \tag{A}$$" in text
+    assert warnings and "picture" in warnings[0]
+
+
+def test_text_box_with_alternate_content(tmp_path):
+    path = tmp_path / "box.docx"
+    path.write_bytes(_omml_docx([
+        '<w:r><w:t>Before </w:t></w:r><w:r>'
+        '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+        '<mc:Choice Requires="wps"><w:drawing><w:txbxContent><w:p><w:r><w:t>Inside </w:t></w:r>'
+        '<m:oMath><m:r><m:t>k</m:t></m:r></m:oMath></w:p></w:txbxContent></w:drawing></mc:Choice>'
+        '<mc:Fallback><w:r><w:t>duplicate</w:t></w:r></mc:Fallback></mc:AlternateContent></w:r>',
+        '<w:r><w:t>After</w:t></w:r>']))
+    text, warnings = docx_to_markdown(path)
+    assert not warnings and "duplicate" not in text
+    assert text.index("Before") < text.index("Inside") < text.index("$k$") < text.index("After")
+
+
+def test_incomplete_sum_is_visible_with_a_warning(tmp_path):
+    path = tmp_path / "sum.docx"
+    path.write_bytes(_omml_docx([
+        '<m:oMath><m:nary><m:naryPr><m:chr m:val="&#8721;"/></m:naryPr><m:sub/><m:sup/></m:nary>'
+        '<m:r><m:t>q</m:t></m:r></m:oMath>']))
+    text, warnings = docx_to_markdown(path)
+    assert "q" in text and warnings
+
+
+def test_figure_caption_and_bare_image(tmp_path):
+    path = tmp_path / "fig.docx"
+    path.write_bytes(_run(["-f", "markdown", "-t", "docx", "-o", "-"],
+                          b"![Mean $x$ by group](docs/images/window.png)\n\nSee ![](docs/images/window.png).")[0])
+    def alt(root):
+        next(e for e in root.iter() if e.tag.endswith("}docPr")).set("descr", "Two groups")
+    out = tmp_path / "alt.docx"
+    rewrite(path, out, alt)
+    text, warnings = docx_to_markdown(out)
+    assert not warnings and "<" not in text and "Two groups" in text
+    assert text.count("Mean $x$ by group") == 1
+    assert "image" in text and r"\[image\]" not in text
+
+
+def test_commented_display_adjacent_inline_and_punctuation(tmp_path):
+    path = tmp_path / "comments.docx"
+    eq = "<m:oMath><m:r><m:t>%s</m:t></m:r></m:oMath>"
+    path.write_bytes(_omml_docx([
+        '<w:commentRangeStart w:id="0"/>' + eq % "x" + '<w:commentRangeEnd w:id="0"/>'
+        '<w:r><w:commentReference w:id="0"/></w:r>',
+        eq % "a" + eq % "b", eq % "c" + "<w:r><w:t>\u200b</w:t></w:r>",
+        "<w:r><w:t>“Trial”\u2014result…</w:t></w:r>"]))
+    text, _ = docx_to_markdown(path)
+    assert text.split() == ["$$x$$", "$a$", "$b$", "$c$", "“Trial”\u2014result…"]
+
+
+def test_deleted_paragraph_mark_across_bookmark(tmp_path):
+    path = tmp_path / "join.docx"
+    path.write_bytes(_omml_docx([
+        '<w:pPr><w:rPr><w:del/></w:rPr></w:pPr><w:r><w:t>Our data</w:t></w:r>'
+        '</w:p><w:bookmarkStart w:id="1" w:name="place"/><w:p><w:r><w:t>set grows.</w:t></w:r>'
+        '<w:bookmarkEnd w:id="1"/>']))
+    assert "Our dataset grows." in docx_to_markdown(path)[0]
+
+
+def test_title_and_unnumbered_last_row(tmp_path):
+    paper, path = tmp_path / "paper.tex", tmp_path / "paper.docx"
+    paper.write_text(r"""\documentclass{article}
+\title{Title with $x$}
+\begin{document}
+\maketitle
+\begin{align}
+a &= b \\
+c &= d \notag
+\end{align}
+\end{document}""", encoding="utf-8")
+    document_to_word(str(paper), str(path))
+    text, notes = docx_to_markdown(path)
+    assert not notes and "# Title with $x$" in text and "_MSEq" not in text
+    assert r"\tag{1}" in text and r"\notag" not in text
+    assert not re.search(r"\n\s*\n", text.split("$$")[1])
+
+
+def test_one_unreadable_equation_does_not_split_every_fragment(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    path = tmp_path / "one-broken.docx"
+    good = '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>'
+    bad = '<m:oMath><m:unknown><m:r><m:t>bad</m:t></m:r></m:unknown></m:oMath>'
+    path.write_bytes(_omml_docx([good] * 15 + [bad] + [good] * 16))
+    read = Mock(wraps=documents.read_omml)
+    monkeypatch.setattr(documents, "read_omml", read)
+    text, notes = docx_to_markdown(path)
+    assert len(notes) == 1 and "bad" in text and text.count("$x$") == 31
+    assert read.call_count <= 11
+
+
+def test_tidy_validation_is_batched(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    path = tmp_path / "intervals.docx"
+    path.write_bytes(_omml_docx(["<m:oMath><m:r><m:t>[0,%s]</m:t></m:r></m:oMath>" % n for n in range(20)]))
+    run = Mock(wraps=pandoc_engine._run)
+    monkeypatch.setattr(pandoc_engine, "_run", run)
+    text, notes = docx_to_markdown(path)
+    assert not notes and text.count("[0,") == 20
+    assert run.call_count < 8
+
+
+def test_large_document_performance(tmp_path):
+    paper, path = tmp_path / "large.tex", tmp_path / "large.docx"
+    lines = [r"\documentclass{article}", r"\newcommand{\R}{\mathbb{R}}", r"\begin{document}"]
+    for i in range(1, 151):
+        lines.append(rf"Term $x_{{{i}}} \in \R^{{{i}}}$ and $\operatorname{{softmax}}(z_{{{i}}})$ give:")
+        lines.append(rf"\begin{{equation}} y_{{{i}}} = \frac{{{i}}}{{N}} \sum_{{k=1}}^{{{i}}} "
+                     rf"\alpha_k x_k \label{{eq:b{i}}}\end{{equation}}")
+    paper.write_text("\n".join(lines + [r"\end{document}"]), encoding="utf-8")
+    document_to_word(str(paper), str(path))
+    start = time.perf_counter()
+    text, notes = docx_to_markdown(path)
+    elapsed = time.perf_counter() - start
+    assert not notes and text.count("$") == 1200 and r"\tag{150}" in text
+    assert elapsed < 30.0, f"450-equation document took {elapsed:.2f}s"
+
+
+@pytest.mark.parametrize("data", [None, b"not a ZIP"])
+def test_unreadable_input(tmp_path, data, capsys):
+    path = tmp_path / "bad.docx"
+    if data is not None:
+        path.write_bytes(data)
+    assert main(["markdown", str(path)]) == 1
+    result = capsys.readouterr()
+    assert not result.out and "bad.docx" in result.err and "Traceback" not in result.err
