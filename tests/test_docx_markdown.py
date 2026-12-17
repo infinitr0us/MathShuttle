@@ -367,6 +367,19 @@ def test_title_equation_does_not_shift_an_equation_list(tmp_path):
     assert re.findall(r"\$+([^$]+)\$+", docx_to_markdown(listing)[0]) == ["a", "b", r"\mathbb{R}", r"\mathbb{R}"]
 
 
+def test_recall_check_keeps_the_space_that_ends_a_command(tmp_path):
+    # The title and the prose macro shift the pairing by one; `\sin h` and `\sinh` must not pass as one.
+    text = "\n".join([r"\documentclass{article}", r"\newcommand{\R}{\ensuremath{\mathbb{R}}}",
+                      r"\title{A functional equation for $h$}", r"\begin{document}", r"\maketitle",
+                      r"Can $\sin h(x)$ equal $\sinh(x)$ on all of \R{}?", r"\end{document}"])
+    paper, passage, listing = tmp_path / "functions.tex", tmp_path / "passage.docx", tmp_path / "list.docx"
+    paper.write_text(text, encoding="utf-8")
+    passage_to_word(text, str(passage), pictures=False)
+    documents.write_docx(documents.read_document(str(paper)), str(listing))
+    for path in (passage, listing):
+        assert re.findall(r"\$+([^$]+)\$+", docx_to_markdown(path)[0])[:2] == [r"\sin h(x)", r"\sinh(x)"]
+
+
 def test_picture_equation_from_a_passage(tmp_path, monkeypatch):
     from mathshuttle import preview
     png = Path("docs/images/window.png").resolve()

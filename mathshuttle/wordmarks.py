@@ -88,15 +88,11 @@ def raw_equations(text, fmt, folder=None):
     return raw, sections
 
 
-def _bare(tex):
-    return "".join(tex.split())
-
-
 def _expands_to(pairs, definitions):
     """For each (source, equation) pair: whether pandoc, given the definitions as written, reads the source
     as that equation. One pandoc run for all of them (one more for each further definition of a macro
     defined again); a failed run confirms only identical pairs."""
-    same = [_bare(source.tex) == _bare(eq.tex) for source, eq in pairs]
+    same = [key(source.tex) == key(eq.tex) for source, eq in pairs]
     todo = [i for i, ok in enumerate(same) if not ok]
     if not todo or not definitions:
         return same
@@ -120,7 +116,7 @@ def _expands_to(pairs, definitions):
             continue
         if len(eqs) == len(todo):
             for i, eq in zip(todo, eqs):
-                same[i] = _bare(eq.tex) == _bare(pairs[i][1].tex)
+                same[i] = key(eq.tex) == key(pairs[i][1].tex)
     return same
 
 
