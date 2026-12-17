@@ -13,7 +13,8 @@ Move equations between LaTeX and Word / PowerPoint, both ways, offline.
   document with native equations, numbered as LaTeX numbers them, with references and citations. When a
   co-author sends it back edited, MathShuttle lists the equations they changed, deleted, added, moved or
   commented, and writes a corrected copy of your `.tex`. Diagrams Word cannot take (tikz-cd, chemistry)
-  go in as pictures drawn by your LaTeX.
+  go in as pictures drawn by your LaTeX. You can also save a Word file as Markdown with LaTeX maths,
+  with tracked changes accepted and the equation numbers Word shows.
 * **Every equation of a file.** List, filter and export the equations of a `.docx`, `.pptx`, `.tex` or
   `.md` file, including the LaTeX inside IguanaTeX and TeXPoint pictures on slides.
 * **Other people's LaTeX.** A paper's own definitions, commands of common packages (physics, braket,

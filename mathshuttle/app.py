@@ -1290,10 +1290,13 @@ class EquationList(tk.Toplevel):
         ttk.Button(buttons, text="Export all as .tex...", command=self.export).pack(side="left", padx=6)
         ttk.Button(buttons, text="as .docx...", command=self.export_docx).pack(side="left")
         ttk.Button(buttons, text="Export selected as .tex...", command=self.export_selected).pack(side="left", padx=6)
-        if os.path.splitext(doc.path)[1].lower() in (".tex", ".md"):  # the text too (wordexport)
+        extension = os.path.splitext(doc.path)[1].lower()
+        if extension in (".tex", ".md"):
             ttk.Button(buttons, text="Whole file as Word...", command=self.save_document_as_word).pack(side="left")
+        elif extension == ".docx":
+            ttk.Button(buttons, text="Whole file as Markdown...", command=self.save_document_as_markdown).pack(side="left")
         ttk.Button(buttons, text="Close", command=self.destroy).pack(side="right")
-        if os.path.splitext(doc.path)[1].lower() == ".tex":  # a co-author's Word file of this paper
+        if extension == ".tex":  # a co-author's Word file of this paper
             ttk.Button(buttons, text="Compare with a returned Word file...",
                        command=self.compare_with_word).pack(side="right", padx=6)
 
@@ -1462,6 +1465,21 @@ class EquationList(tk.Toplevel):
         from .wordexport import document_to_word
         macros = self.app._macros()  # (document_to_word adds the file's own definitions)
         source = self.doc.path
+        self._write_document(path, lambda: document_to_word(source, path, macros))
+
+    def save_document_as_markdown(self, path: Optional[str] = None) -> None:
+        """Save the opened Word file with its prose and equations in reading order."""
+        from .markdown import write_markdown
+        source = self.doc.path
+        path = path or filedialog.asksaveasfilename(
+            parent=self, title="Save the whole file as Markdown", defaultextension=".md",
+            initialdir=os.path.dirname(os.path.abspath(source)),
+            initialfile=os.path.splitext(os.path.basename(source))[0] + ".md",
+            filetypes=[("Markdown", "*.md"), ("All files", "*.*")])
+        if path:
+            self._write_document(path, lambda: write_markdown(source, path))
+
+    def _write_document(self, path, work) -> None:
         self.info.set("Writing %s..." % os.path.basename(path))
 
         def done(notes, error) -> None:
@@ -1473,7 +1491,7 @@ class EquationList(tk.Toplevel):
                 self.info.set(str(error).splitlines()[-1] if str(error).strip() else "Could not save")
                 return
             self.info.set("   ".join(["Written: %s" % os.path.basename(path)] + (notes or [])))
-        self.app._in_background(lambda: document_to_word(source, path, macros), done, daemon=False)
+        self.app._in_background(work, done, daemon=False)
 
     def compare_with_word(self, path: Optional[str] = None) -> None:
         """A Word file of this paper that came back (edited, with Track Changes, commented): which

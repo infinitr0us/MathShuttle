@@ -3,6 +3,13 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
+## Unreleased
+
+### New
+- Save a Word document as Markdown with LaTeX maths using *Whole file as Markdown...* or
+  `mathshuttle markdown paper.docx -o paper.md`. Word files made from a passage or an equation list
+  now keep the original LaTeX of unchanged equations too.
+
 ## 0.9.0 (2026-12-17)
 
 ### New

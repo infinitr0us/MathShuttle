@@ -87,6 +87,7 @@ mathshuttle/
   recall.py          the LaTeX an equation was copied from, when it comes back from Office unedited
   convert.py         convert(text, src, dst, mode, wrapper, macros, tidy) used by GUI and CLI
   documents.py       the equations of .docx / .pptx / .tex / .md files, with where they are; a .docx of them
+  markdown.py        a Word file as Markdown with LaTeX maths, using the source records of unchanged equations
   wordexport.py      a passage or a whole .tex / .md document as a Word file (numbers, references, citations)
   hotkeys.py         the system-wide hotkey (Windows: RegisterHotKey in a thread of its own)
   _hotkeys_macos.py  the hotkey on macOS (Carbon RegisterEventHotKey via ctypes)
