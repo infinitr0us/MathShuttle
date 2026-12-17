@@ -8,6 +8,9 @@ their SHA-256 sums and what each release was tested with.
 ### New
 - LaTeXiT pictures in `.pptx` and `.docx` files (PDF drags in Mac PowerPoint and Word): *Open file...*
   and `extract` list their LaTeX in document order, with each picture's own preamble macros written out.
+- Save a Word document as Markdown with LaTeX maths using *Whole file as Markdown...* or
+  `mathshuttle markdown paper.docx -o paper.md`. Word files made from a passage or an equation list
+  now keep the original LaTeX of unchanged equations too.
 
 ### Fixed
 - IguanaTeX and LaTeXiT pictures that hold only text (no maths) are now reported as "text, no equation"

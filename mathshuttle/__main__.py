@@ -167,6 +167,9 @@ def _cli(argv: list[str]) -> int:
     copy_cmd = command("copy", "Copy an equation to paste into Word or PowerPoint.")
     paste_cmd = command("paste", "Convert an equation copied in Office and write it to standard output.")
     extract_cmd = command("extract", "Write each equation in a document with its location.")
+    markdown_cmd = command("markdown", "Read a Word document as Markdown with LaTeX maths.")
+    markdown_cmd.add_argument("file", metavar="INPUT.docx")
+    markdown_cmd.add_argument("-o", "--output", metavar="OUTPUT.md", help="write UTF-8 Markdown (default: stdout)")
     compare_cmd = command("compare", "Compare a returned Word document with its LaTeX paper.")
     compare_cmd.add_argument("returned", metavar="RETURNED.docx")
     compare_cmd.add_argument("paper", metavar="PAPER.tex")
@@ -277,6 +280,15 @@ def _cli(argv: list[str]) -> int:
                 for note in write_corrected(result, args.output):
                     print(note, file=sys.stderr)
                 print("Written to %s and %s.diff" % (args.output, os.path.splitext(args.output)[0]), file=sys.stderr)
+        elif args.cmd == "markdown":
+            from .markdown import docx_to_markdown, write_markdown
+            if args.output:
+                warnings = write_markdown(args.file, args.output)
+            else:
+                text, warnings = docx_to_markdown(args.file)
+                sys.stdout.write(text)
+            for warning in warnings:
+                print("warning:", warning, file=sys.stderr)
         elif args.cmd == "word":
             from . import wordexport
             if args.file and os.path.splitext(args.file)[1].lower() in (".tex", ".md"):

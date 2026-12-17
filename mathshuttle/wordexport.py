@@ -678,7 +678,7 @@ def write_word(blocks: list, path: str, macros: Optional[compat.Macros] = None,
     Word document at `path`, written next to it first and then put in its place, with figures found from
     `folder`.  Returns notes (what was approximated, what could not be converted, numbers)."""
     from . import diagnose, documents, preview, wordmarks
-    bookmark = wordmarks.temporary_prefix() if source_path else ""
+    bookmark = wordmarks.temporary_prefix()
     prep = _Prepare(macros, labels or {}, folder, markdown, plans, bookmark)
     meta = prep.node(meta or {})
     blocks = prep.blocks(blocks)
@@ -703,7 +703,7 @@ def write_word(blocks: list, path: str, macros: Optional[compat.Macros] = None,
     picture_marks: Dict[str, List[str]] = {}  # bookmark of a display picture -> its numbers
     picture_prefix = wordmarks.temporary_prefix()
     try:
-        originals = wordmarks.sources(source_path, prep) if source_path and prep.maths else []
+        originals = wordmarks.sources(source_path, prep, passage, MARKDOWN if markdown else "latex") if prep.maths else []
         if not memory:
             target = os.path.abspath(path)
             handle, part = tempfile.mkstemp(dir=os.path.dirname(target), prefix="." + os.path.basename(target) + ".",
@@ -713,14 +713,10 @@ def write_word(blocks: list, path: str, macros: Optional[compat.Macros] = None,
         failed = documents._unconverted(err, [eq.prepared for eq in prep.maths])
         if failed:
             displays = set()
-            alternatives = [o.body for o in originals]
-            if pictures and passage and compat.parse_definitions(passage)[0]:
-                raw, _ = wordmarks.raw_equations(passage, MARKDOWN if markdown else "latex")
-                alternatives = [eq.tex for eq in wordmarks.match_sources(prep.maths, raw)]
             for count, i in enumerate(sorted(failed), 1):
                 eq = prep.maths[i - 1]
                 if pictures:
-                    alt = alternatives[i - 1] if alternatives else eq.tex
+                    alt = originals[i - 1].body
                     try:
                         image = _equation_picture(eq, alt)
                     except (preview.PreviewError, OSError) as exc:
@@ -732,14 +728,12 @@ def write_word(blocks: list, path: str, macros: Optional[compat.Macros] = None,
                             # centred with its number at the right margin, as Word sets a numbered equation
                             # (_lay_out_pictures): found again by a bookmark around it
                             mark = "%sP%d" % (picture_prefix, len(picture_marks) + 1)
-                            picture_marks[mark] = [prep.numbers[int(k)] for k in re.findall(r"QQMSN(\d+)QQ", eq.prepared)
-                                                   if int(k) in prep.numbers]
+                            picture_marks[mark] = originals[i - 1].numbers
                             image = {"t": "Span", "c": [[mark, [], []], [image]]}
                         eq.node["picture"] = image
                         if eq.display:
                             displays.add(id(image))
-                        if originals:
-                            originals[i - 1].picture = True
+                        originals[i - 1].picture = True
                         picture_kinds.append(_picture_kind(eq.tex, failed[i]))
                         continue
                 words = diagnose.explain(eq.tex, eq.prepared, failed[i], short=True) if count <= 50 else []
@@ -749,7 +743,7 @@ def write_word(blocks: list, path: str, macros: Optional[compat.Macros] = None,
             blocks = _with_fallbacks(blocks, displays)
             err = render()
         missing = sorted({m.group(1) for m in re.finditer(r"Could not fetch resource '?([^'\n]+?)'?(?::|\n|$)", err)})
-        numbered = _finish_docx(path if memory else part, prep, source_path, originals, picture_marks)
+        numbered = _finish_docx(path if memory else part, source_path, bookmark, originals, prep.numbers, picture_marks)
         for attempt in range(0 if memory else 5):
             try:
                 os.replace(part, target)
@@ -916,11 +910,10 @@ _ALIGN = "<m:r><m:t>&amp;</m:t></m:r>"
 _PARTS = ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml")
 
 
-def _finish_docx(docx, prep, source_path, originals, picture_marks=None) -> int:
-    """Finish the equation numbers and the source records of a whole-document export."""
+def _finish_docx(docx, source_path, bookmark, originals, numbers=None, picture_marks=None) -> int:
+    """Finish the equation numbers and the source records of a Word export."""
     from . import wordmarks
-    numbers = prep.numbers
-    if not numbers and not source_path and not picture_marks:
+    if not originals and not source_path and not picture_marks:
         return 0
     with zipfile.ZipFile(docx) as z:
         infos = {info.filename: info for info in z.infolist()}
@@ -936,12 +929,11 @@ def _finish_docx(docx, prep, source_path, originals, picture_marks=None) -> int:
     for part in _PARTS:
         if part in files:
             xml = files[part].decode("utf-8")
-            if "QQMSN" in xml:
+            if numbers and "QQMSN" in xml:
                 files[part] = re.sub(r"<m:oMath>([\s\S]*?)</m:oMath>", omath, xml).encode("utf-8")
     if picture_marks:
         count[0] += _lay_out_pictures(files, picture_marks)
-    if source_path:
-        wordmarks.mark_export(files, source_path, prep.bookmark, originals)
+    wordmarks.mark_export(files, source_path, bookmark, originals)
     if isinstance(docx, io.BytesIO):
         docx.seek(0)
         docx.truncate()

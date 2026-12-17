@@ -57,6 +57,22 @@ figure, so one goes in only when a PNG or JPEG of the same name is beside it, an
 named), tables and sections as pandoc converts them, and a command pandoc does not know is left out,
 as in pandoc's own conversions (`\pageref` and `\nameref` among them).
 
+## A Word file as Markdown
+
+Open a `.docx` with **Open file...**, choose **Whole file as Markdown...** and save the `.md` file.
+The command line equivalent is `mathshuttle markdown paper.docx -o paper.md`. You get the text with
+tracked changes accepted, without comments, headers, footers or page layout. Headings, emphasis,
+lists, links, tables and referenced notes come through. Pictures contribute their alt text or an
+`[image]` marker. Captions keep their maths. A table containing a list or another table is written
+out in reading order, with a warning.
+
+Equations appear as `$...$` in a sentence or `$$...$$` on their own, with Word's numbers as
+`\tag` or `\tag*`. An unchanged equation comes back as you wrote it if MathShuttle recorded its
+source in the Word file. This includes new exports of passages and equation lists. You may need
+your macro definitions or extra packages to render it. For edited equations and files without
+records, MathShuttle tidies the LaTeX it reads from Word. An unreadable equation gets a visible
+placeholder and a warning.
+
 ## IguanaTeX, TeXPoint or LaTeXiT
 
 Many lecture decks and Word files hold their equations as pictures made by IguanaTeX, TeXPoint or

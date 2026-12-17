@@ -64,6 +64,7 @@ class Found:
     where: str          # "Method", "slide 2: Update rule", "footnote 3", "Bounds  [eq:bound]"
     context: str = ""   # the text around it, shortened, with MARK for the equation
     numbers: List[str] = field(default_factory=list)  # printed Word number of each numbered row
+    source_tex: str = ""  # before pandoc expanded the author's macros
 
     def numbered_location(self, labels: Dict[str, str]) -> str:
         if self.numbers:
@@ -271,7 +272,7 @@ class _Collector:
 
 def _read_fragments(fragments: List[ET.Element]) -> List[Optional[Equation]]:
     """The equations of OMML fragments, one per fragment: all in one pandoc
-    run, or one by one if the counts do not match (a fragment texmath skips: None)."""
+    run. Split failed batches until each fragment texmath skips is isolated."""
     if not fragments:
         return []
     xml = "".join(ET.tostring(f, encoding="unicode") for f in fragments)
@@ -280,13 +281,10 @@ def _read_fragments(fragments: List[ET.Element]) -> List[Optional[Equation]]:
         if len(eqs) != len(fragments):
             raise ConversionError("counts differ")
     except ConversionError:
-        eqs = []
-        for f in fragments:
-            try:
-                one = read_omml(ET.tostring(f, encoding="unicode"))
-                eqs.append(one[0] if len(one) == 1 else None)
-            except ConversionError:
-                eqs.append(None)
+        if len(fragments) == 1:
+            return [None]
+        mid = len(fragments) // 2
+        return _read_fragments(fragments[:mid]) + _read_fragments(fragments[mid:])
     return eqs
 
 
@@ -414,7 +412,8 @@ def read_docx(path: str) -> DocumentEquations:
         except (ET.ParseError, KeyError, TypeError, ValueError, AttributeError):
             # Custom XML is optional. Ordinary Word equations are still readable without it.
             records = None
-        numbers = {"_MSEq%d" % r.n: r.numbers for r in records or [] if r.numbers}
+        numbers = {prefix + str(r.n): r.numbers for r in records or [] if r.numbers
+                   for prefix in ("_MSEq", "_MSRecall")}
         _walk_word_part(_parse(z.read("word/document.xml")), headings, collector, numbers=numbers,
                         z=z, names=names, targets=_targets(z, "word/document.xml"),
                         pictures=pictures, media_cache=media_cache)
@@ -1210,6 +1209,11 @@ def read_text_document(path: str, fmt: str, expand_macros: bool = False) -> Docu
             if len(result.found) < len(raw_equations) and raw_equations[len(result.found)] is not None:
                 eq = raw_equations[len(result.found)]
             result.found.append(Found(eq, where, "" if eq.display else context))
+    if not expand_macros:
+        from . import wordmarks
+        sources = wordmarks.unexpanded([f.equation for f in result.found], text, fmt, folder)
+        for found, source in zip(result.found, sources):
+            found.source_tex = source.tex
     return result
 
 
@@ -1303,7 +1307,9 @@ def write_docx(doc: DocumentEquations, path: str, macros: Optional[compat.Macros
     cannot write are in the file as LaTeX text.  The file is written next to `path` first and then put
     in its place, so a failed export leaves an older file as it was.  An equation that texmath cannot
     write is in the file as LaTeX text, under its line with the reason."""
+    from . import wordexport, wordmarks
     own = doc.source == "latex"
+    bookmark = wordmarks.temporary_prefix()
     used = doc.macros(macros)
     rows = doc.rows() if rows is None else rows
     notes: List[str] = []
@@ -1331,7 +1337,8 @@ def write_docx(doc: DocumentEquations, path: str, macros: Optional[compat.Macros
                 line += [{"t": "Space"}, {"t": "Strong", "c": _inlines(
                     "(not converted: %s; it is here as LaTeX text)" % reasons[i])}]
             blocks.append({"t": "Para", "c": line})
-            blocks.append({"t": "Para", "c": [{"t": "Math", "c": [{"t": kind}, tex]}]})
+            math = {"t": "Math", "c": [{"t": kind}, tex]}
+            blocks.append({"t": "Para", "c": [{"t": "Span", "c": [[bookmark + str(i), [], []], [math]]}]})
         return json.dumps({"pandoc-api-version": _api(), "meta": {}, "blocks": blocks}).encode("utf-8")
 
     target = os.path.abspath(path)
@@ -1350,6 +1357,9 @@ def write_docx(doc: DocumentEquations, path: str, macros: Optional[compat.Macros
             reasons[i] = words[0] if words else reasons[i]
         if reasons:  # once more, with the reason above each equation that stays LaTeX text
             _, err = _run(["-f", "json", "-t", "docx", "-o", part], source(reasons))
+        originals = [wordmarks.Original(i, row.found.source_tex or row.found.equation.tex,
+                                        row.found.equation.display, row.where) for i, row in enumerate(rows, 1)]
+        wordexport._finish_docx(part, None, bookmark, originals)
         for attempt in range(5):
             try:
                 os.replace(part, target)

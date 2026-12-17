@@ -11,6 +11,7 @@ mathshuttle paste --wrapper bare
 mathshuttle extract paper.tex -t typst
 mathshuttle extract thesis.tex --display --match Method --unique
 mathshuttle compare returned.docx paper.tex -o paper.revised.tex
+mathshuttle markdown returned.docx -o draft.md
 mathshuttle get-pandoc
 mathshuttle --version
 ```
@@ -50,6 +51,12 @@ mathshuttle --version
   commented in the Word file of the paper (`--all` shows the unchanged ones too); `-o CORRECTED.tex`
   also writes a corrected copy of the paper and a `.diff` (see
   [Documents](documents.md#a-word-file-that-came-back-compare-it-with-the-paper)).
+* `markdown INPUT.docx [-o OUTPUT.md]` writes [Markdown with LaTeX maths](documents.md#a-word-file-as-markdown)
+  in UTF-8 to the named file or to standard output. Tracked changes are accepted and comments omitted.
+  Inline equations use `$...$` and displays use `$$...$$`. A literal dollar sign in prose is escaped.
+  An unreadable equation stays visible and produces a warning on standard error. The command still
+  succeeds. An unreadable document, a failed write or an output naming the input gives exit code 1.
+  In Python, `mathshuttle.markdown.docx_to_markdown(path)` returns `(text, warnings)`.
 * `--version` and `version` both show the MathShuttle, pandoc and texmath versions and the pandoc path.
 * `get-pandoc` downloads pandoc's own release for this system from GitHub, checks its size and
   SHA-256 against the values MathShuttle carries, and installs the program for this user only

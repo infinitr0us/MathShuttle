@@ -431,6 +431,34 @@ def test_whole_tex_file_as_word(app, tmp_path):
         win.destroy()
 
 
+def test_whole_word_file_as_markdown(app, tmp_path, monkeypatch):
+    from mathshuttle.documents import read_document
+    from mathshuttle.pandoc_engine import _omml_docx
+    source, target = tmp_path / "draft.docx", tmp_path / "draft.md"
+    data = _omml_docx(["<w:r><w:t>Before </w:t></w:r><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>",
+                       "<m:oMath><m:unknown><m:r><m:t>lost</m:t></m:r></m:unknown></m:oMath>"])
+    source.write_bytes(data)
+    win = app._show_equations(read_document(str(source)))
+
+    def choose(**options):
+        assert options["initialdir"] == str(tmp_path)
+        assert options["initialfile"] == target.name and options["defaultextension"] == ".md"
+        return str(target)
+
+    monkeypatch.setattr("mathshuttle.app.filedialog.asksaveasfilename", choose)
+    try:
+        buttons = {w.cget("text"): w for w in win.winfo_children()[-1].winfo_children()}
+        assert "Whole file as Word..." not in buttons
+        buttons["Whole file as Markdown..."].invoke()
+        assert pump(app, seconds=20, until=lambda: "Written: draft.md" in win.info.get())
+        assert "unreadable" in win.info.get() and "Before $x$" in target.read_text(encoding="utf-8")
+        win.save_document_as_markdown(str(source))
+        assert pump(app, until=lambda: "separate" in win.info.get())
+        assert source.read_bytes() == data
+    finally:
+        win.destroy()
+
+
 def test_large_document_filters_selection_and_exports(app, tmp_path):
     from mathshuttle.documents import DocumentEquations, Found
     from mathshuttle.pandoc_engine import Equation

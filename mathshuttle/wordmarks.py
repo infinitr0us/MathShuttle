@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import __version__, compat, documents, wordmath
-from .convert import tidied
+from .convert import tidied_batch
 from .pandoc_engine import ConversionError, Equation, _collect_math, _run, markdown_blocks, markdown_maths
 from .texsource import Original, SourceTree, _DELIMITERS, _dollar_spans, _pattern, _same_source
 from .wordmath import W
@@ -27,9 +27,12 @@ def temporary_prefix():
     return "MS" + uuid.uuid4().hex[:20]
 
 
-def key(tex):
+def key(tex, *, legacy=False):
     """Keep text spaces and the boundary between a control word and the next letter."""
     def compact(value):
+        if legacy:
+            return "".join(value.split())
+
         def space(m):
             if m[1]:
                 return m[1] + " "
@@ -47,8 +50,10 @@ def read_maths(fragments):
     """Read all number-free fragments together, through the same pipeline as Paste from Word."""
     positions = [i for i, f in enumerate(fragments) if not wordmath.empty(f)]
     values = [""] * len(fragments)
-    for i, eq in zip(positions, documents._read_fragments([fragments[i] for i in positions])):
-        values[i] = tidied(eq).tex if eq is not None else None
+    equations = documents._read_fragments([fragments[i] for i in positions])
+    cleaned = iter(tidied_batch([eq for eq in equations if eq is not None]))
+    for i, eq in zip(positions, equations):
+        values[i] = next(cleaned).tex if eq is not None else None
     return values
 
 
@@ -202,9 +207,24 @@ class _Sources(list):
         self.hashes = {Path(os.path.relpath(p, tree.folder)).as_posix(): value for p, value in tree.digests.items()}
 
 
-def sources(path, prep):
+def unexpanded(maths, text, fmt, folder=None):
+    """Recover macro calls expanded by pandoc when reading a passage or an equation list."""
+    if not maths or not compat.parse_definitions(text)[0]:
+        return maths
+    raw, _ = raw_equations(text, fmt, folder)
+    return match_sources(maths, raw)
+
+
+def sources(path, prep, passage="", fmt="latex"):
     from .wordexport import _LABEL, _without_comments
 
+    def numbers(i):
+        return [prep.numbers[int(k)] for k in re.findall(r"QQMSN(\d+)QQ", prep.maths[i].prepared)
+                if int(k) in prep.numbers]
+
+    if not path:
+        return [Original(i + 1, eq.tex, eq.display, numbers=numbers(i))
+                for i, eq in enumerate(unexpanded(prep.maths, passage, fmt))]
     tree = SourceTree(path)
     fmt = "markdown" if tree.paper.suffix.lower() == ".md" else "latex"
     raw, sections = raw_equations(tree.text[tree.paper], fmt, str(tree.folder))
@@ -217,8 +237,7 @@ def sources(path, prep):
     originals = _Sources(tree)
     for i, source in enumerate(match_sources(prep.maths, raw)):
         original = Original(i + 1, source.tex, source.display, headings.get(id(source), ""))
-        original.numbers = [prep.numbers[int(k)] for k in re.findall(r"QQMSN(\d+)QQ", prep.maths[i].prepared)
-                            if int(k) in prep.numbers]
+        original.numbers = numbers(i)
         if i in traced:
             location, span, original.macro = traced[i]
             if location:
@@ -279,6 +298,9 @@ def _custom_part(parts, path, records, hashes):
 
 def mark_export(parts, path, prefix, originals):
     """Number bookmarks in the finished file and record what each one actually contains."""
+    # Only whole papers have source positions for Compare. A passage or a selection
+    # must not claim that its first equation is the first equation in the paper.
+    bookmark_prefix = "_MSEq" if path else "_MSRecall"
     records, fragments = [], []
     marker = re.compile("_?" + prefix + r"(\d+)$")
     for name in PARTS:
@@ -287,7 +309,7 @@ def mark_export(parts, path, prefix, originals):
         xml = parts[name].decode("utf-8")
         # A user can give a heading the same label as a reserved equation bookmark.
         # Keep links to that heading pointing to its own unique bookmark.
-        xml = re.sub(r'(w:(?:name|anchor)=")_MSEq(\d+)"',
+        xml = re.sub(r'(w:(?:name|anchor)=")' + bookmark_prefix + r'(\d+)"',
                      lambda m: m[1] + "_" + prefix + "Ref" + m[2] + '"', xml)
         renamed, empty = {}, set()
         current = None
@@ -304,7 +326,7 @@ def mark_export(parts, path, prefix, originals):
                     el.tag in documents._MATH_TAGS or (current[2].picture and el.tag == W + "drawing")):
                 old_name, _, original = current
                 original.n = len(records) + 1
-                renamed[old_name] = "_MSEq%d" % original.n
+                renamed[old_name] = bookmark_prefix + str(original.n)
                 if not original.picture:
                     view = wordmath.revision_view(el)
                     original.numbers = wordmath.strip_numbers(view, original.numbers)
@@ -322,7 +344,7 @@ def mark_export(parts, path, prefix, originals):
         if tex is None:
             raise ConversionError("Could not read back exported equation %d." % record.n)
         record.key = key(tex)
-    _custom_part(parts, path, records, originals.hashes if originals else {})
+    _custom_part(parts, path or "", records, getattr(originals, "hashes", {}))
 
 
 def manifest(z, main_file=None):
@@ -333,6 +355,8 @@ def manifest(z, main_file=None):
         root = documents._parse(z.read(target))
         if root.tag != "{%s}equations" % NS:
             continue
+        if main_file and not root.get("source"):
+            return None  # recall-only records from a passage or equation list
         records = []
         hashes = json.loads(root.get("files", "{}"))
         for el in root:
@@ -354,6 +378,8 @@ def manifest(z, main_file=None):
                 source_key = key(record.body)
                 if source_key.replace(" ", "") == record.key and not compat._text_spans(record.body):
                     record.key = source_key
+                else:
+                    record.legacy_key = True
             records.append(record)
         return records
     return None
