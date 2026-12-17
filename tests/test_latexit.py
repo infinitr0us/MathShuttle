@@ -488,3 +488,16 @@ def test_docx_text_only_latexit_picture_reports_text_note(tmp_path):
     assert result.found == []
     assert "Results (LaTeXiT) LabelPic: text, no equation" in result.notes
     assert any("1 LaTeXiT picture" in n for n in result.notes)
+
+
+def test_boxed_maths_that_pandoc_drops_is_not_called_text(tmp_path):
+    # pandoc drops \fbox{...} with its maths; the picture has maths, so it is a failed read, not text
+    boxed = r"\documentclass{article}\begin{document}Answer: \fbox{$x=2$}\end{document}"
+    media = {"boxed.emf": emf_with_pdf(latexit_pdf(r"Answer: \fbox{$x=2$}", mode=2))}
+    rels = [("r1", "image", "../media/boxed.emf")]
+    slide = pic_shape("IgBoxed", "r1", tag=1) + pic_shape("LitBoxed", "r1")
+    result = read_document(build_pptx(tmp_path, [(slide, rels, [{"LATEXADDIN": boxed}])], media))
+    for name in ("IgBoxed", "LitBoxed"):
+        notes = [n for n in result.notes if name in n]
+        assert notes and all("text, no equation" not in n for n in notes), notes
+        assert any("could not read the LaTeX" in n for n in notes), notes

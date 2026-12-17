@@ -623,6 +623,19 @@ def _has_text(node) -> bool:
     return False
 
 
+# Maths the picture's author wrote. pandoc drops some of it (inside \fbox or \resizebox, say), so a
+# picture with any of these is never called text only: it says that no equation could be read
+_MATH_MARKS = re.compile(r"(?<!\\)\$|\\[(\[]|\\begin\s*\{(?:equation|align|alignat|gather|multline|flalign"
+                         r"|eqnarray|math|displaymath|dmath|split|cases)\b")
+
+
+def _picture_body(text: str) -> str:
+    """The picture's LaTeX between \\begin{document} and \\end{document} (all of it if it has none),
+    without TeX comments."""
+    begin, end = _document_bounds(text)
+    return _without_tex_comments(text[begin or 0:end])
+
+
 def _missing_include_note(files: List[str]) -> str:
     if len(files) == 1:
         return r"its \input file %s was not read" % files[0]
@@ -663,7 +676,7 @@ def _picture_equations(text: str, notes: List[str], blocks: Optional[list] = Non
         notes.extend(n for n in new if n not in notes)
     if not expanded:
         suffix = " (%s)" % _missing_include_note(missing_includes) if missing_includes else ""
-        if not equations and _has_text(blocks):
+        if not equations and _has_text(blocks) and not _MATH_MARKS.search(_picture_body(text)):
             notes.append("text, no equation" + suffix)
             return []
         raise ConversionError("no equations found" + suffix)
