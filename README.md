@@ -15,7 +15,7 @@ Move equations between LaTeX and Word / PowerPoint, both ways, offline.
   commented, and writes a corrected copy of your `.tex`. Diagrams Word cannot take (tikz-cd, chemistry)
   go in as pictures drawn by your LaTeX.
 * **Every equation of a file.** List, filter and export the equations of a `.docx`, `.pptx`, `.tex` or
-  `.md` file, including the LaTeX inside IguanaTeX and TeXPoint pictures on slides.
+  `.md` file, including the LaTeX inside IguanaTeX, TeXPoint and LaTeXiT pictures.
 * **Other people's LaTeX.** A paper's own definitions, commands of common packages (physics, braket,
   siunitx...) and old TeX font switches are handled. An equation that still fails says why, in plain words.
 * **Also:** LaTeX, MathML and OMML conversion with Typst and eqn output (a local stand-in for the

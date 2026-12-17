@@ -3,6 +3,17 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
+## Unreleased
+
+### New
+- LaTeXiT pictures in `.pptx` and `.docx` files (PDF drags in Mac PowerPoint and Word): *Open file...*
+  and `extract` list their LaTeX in document order, with each picture's own preamble macros written out.
+
+### Fixed
+- IguanaTeX and LaTeXiT pictures that hold only text (no maths) are now reported as "text, no equation"
+  instead of a LaTeX read failure, and a missing `\input` file in a picture is noted once in plain
+  words instead of pandoc's raw include warning.
+
 ## 0.9.0 (2026-12-17)
 
 ### New
