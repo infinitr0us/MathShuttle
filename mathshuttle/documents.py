@@ -562,10 +562,15 @@ def _latexit_document(data: bytes) -> Optional[str]:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     preamble = preamble.replace("\r\n", "\n").replace("\r", "\n")
     plain = _without_tex_comments(source).strip()
+    rows = "&" in plain or "\\\\" in plain
     if mode == 2:
         body = source
     elif not plain:
         body = source  # empty or comment-only source: do not wrap in an empty math environment
+    elif mode in (3, 4) and not rows and not re.search(r"\\begin\s*\{", plain):
+        # LaTeXiT remembers the last mode, so single formulas are often typeset in align mode;
+        # one line without "&" reads (and exports) better as an ordinary display equation
+        body = "\\[\n%s\n\\]" % source
     elif mode == 4:
         body = "\\begin{align*}\n%s\n\\end{align*}" % source
     elif mode == 3:

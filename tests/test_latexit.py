@@ -210,6 +210,8 @@ def test_pptx_latexit_modes_and_order(tmp_path):
         "m4.emf": emf_with_pdf(latexit_pdf("x &= 1 \\\\\ny &= 2", mode=4)),
         "missing.emf": emf_with_pdf(latexit_pdf(r"z_0", mode=None)),
         "unknown.emf": emf_with_pdf(latexit_pdf(r"z_1", mode=99)),
+        "one_line_align.emf": emf_with_pdf(latexit_pdf(r"\mu_{r}", mode=4)),
+        "one_line_eqnarray.emf": emf_with_pdf(latexit_pdf(r"p = q", mode=3)),
     }
     rels = [(f"r{i}", "image", f"../media/{k}") for i, k in enumerate(media, 1)]
     slide1 = (slide_title("Modes") + native_slide_math("n")
@@ -227,7 +229,10 @@ def test_pptx_latexit_modes_and_order(tmp_path):
     assert got[7][1] is True and got[7][0].startswith(r"\begin{align*}") and "x &= 1" in got[7][0]
     assert got[8] == ("z_0", True, "slide 1: Modes (LaTeXiT)", "Pic 7")
     assert got[9] == ("z_1", True, "slide 1: Modes (LaTeXiT)", "Pic 8")
-    assert any("8 LaTeXiT pictures" in n for n in result.notes)
+    # one line in align or eqnarray mode (LaTeXiT keeps the last mode used) is a plain display equation
+    assert got[10] == (r"\mu_{r}", True, "slide 1: Modes (LaTeXiT)", "Pic 9")
+    assert got[11] == ("p = q", True, "slide 1: Modes (LaTeXiT)", "Pic 10")
+    assert any("10 LaTeXiT pictures" in n for n in result.notes)
 
 
 def test_latexit_unbalanced_parens_es_escapes_mac_roman_and_xml_cdata(tmp_path):
