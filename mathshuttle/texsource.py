@@ -34,6 +34,7 @@ class Original:
     after: str = ""
     macro: str = ""
     unique_context: bool = True
+    legacy_key: bool = False  # older Word records omitted spaces even after TeX control words
 
     @property
     def body(self):

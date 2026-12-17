@@ -130,7 +130,11 @@ def test_export_parts_and_passage(tmp_path):
     assert all(r.status == "unchanged" for r in compare(docx, paper).rows)
     passage_to_word("$x$", docx)
     with zipfile.ZipFile(docx) as z:
-        assert b"_MSEq" not in z.read("word/document.xml") and "customXml/item1.xml" not in z.namelist()
+        from mathshuttle import wordmarks
+        # A passage now remembers its LaTeX, but has no positions in a paper for Compare.
+        assert b"_MSEq" not in z.read("word/document.xml")
+        assert wordmarks.manifest(z)[0].body == "x"
+        assert wordmarks.manifest(z, paper.name) is None
 
 
 @pytest.mark.parametrize("legacy", [True, False])
