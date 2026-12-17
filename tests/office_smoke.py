@@ -81,8 +81,9 @@ def paste(do_paste):
 
 
 def is_running(exe: str) -> bool:
-    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}"], capture_output=True, text=True).stdout
-    return exe.lower() in out.lower()
+    # bytes: tasklist answers in the console's code page (GBK on a Chinese Windows), which UTF-8 mode cannot read
+    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}"], capture_output=True).stdout
+    return exe.lower().encode("ascii") in out.lower()
 
 
 def show_clipboard():
