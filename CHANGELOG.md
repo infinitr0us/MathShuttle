@@ -3,7 +3,7 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
-## Unreleased
+## 0.10.0 (2026-12-17)
 
 ### New
 - LaTeXiT pictures in `.pptx` and `.docx` files (PDF drags in Mac PowerPoint and Word): *Open file...*
