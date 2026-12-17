@@ -256,6 +256,29 @@ def test_table_with_vertical_bars_survives_github_markdown(tmp_path):
     assert len(maths) == 4 and re.fullmatch(r"\\Vert\s+v\s*\\Vert", maths[3].tex)
 
 
+def test_table_with_a_bar_in_code_survives_github_markdown(tmp_path):
+    path = tmp_path / "code.docx"
+    path.write_bytes(_run(["-f", "markdown", "-t", "docx", "-o", "-"],
+                          b"| Code | Maths |\n|---|---|\n| `a | b` | $a \\lor b$ |\n| `x\\|y` | $p$ |\n")[0])
+    text, warnings = docx_to_markdown(path)
+    ast, _ = _run(["-f", "gfm+tex_math_dollars", "-t", "json"], text.encode("utf-8"))
+    blocks, maths = json.loads(ast)["blocks"], []
+    _collect_math(blocks, maths)
+    assert not warnings and [eq.tex for eq in maths] == [r"a \vee b", "p"]
+    codes = re.findall(r"'t': 'Code', 'c': \[\['', \[\], \[\]\], '((?:[^'\\]|\\.)*)'", str(blocks))
+    assert codes == ["a | b", r"x\\|y"]
+
+
+def test_title_on_two_paragraphs_keeps_both_lines(tmp_path):
+    path = tmp_path / "titles.docx"
+    path.write_bytes(_run(["-f", "markdown", "-t", "docx", "-o", "-"], (
+        '::: {custom-style="Title"}\nDepartment of Physics\n\nFinal Exam\n:::\n\nShow $x$.\n\n'
+        '::: {custom-style="Title"}\nAppendix\n:::\n').encode("utf-8"))[0])
+    text, _ = docx_to_markdown(path)
+    assert text.index("Department of Physics") < text.index("Final Exam") < text.index("Show $x$.")
+    assert text.index("Show $x$.") < text.index("Appendix")
+
+
 def test_merged_table_and_nested_table(tmp_path):
     html = (b'<table><thead><tr><th colspan="2">Summary</th></tr></thead>'
             b'<tbody><tr><td>Item</td><td><math><mi>y</mi></math></td></tr></tbody></table>')
@@ -300,6 +323,20 @@ def test_equation_list_recall(tmp_path):
     paper.write_text(r"\newcommand{\Reals}{\mathbb{R}}" "\n" r"Take $x  \in \Reals$.", encoding="utf-8")
     documents.write_docx(documents.read_document(str(paper)), str(equations))
     assert r"$x  \in \Reals$" in docx_to_markdown(equations)[0]
+
+
+def test_recall_does_not_give_a_variable_an_earlier_macro_equation(tmp_path):
+    text = r"\newcommand{\N}{\mathbb{N}}" "\n\n" r"Let $n \in \N$. We proceed by induction on $n$."
+    passage, notes, listing = tmp_path / "passage.docx", tmp_path / "notes.md", tmp_path / "list.docx"
+    passage_to_word(text, str(passage))
+    assert r"Let $n \in \N$. We proceed by induction on $n$." in docx_to_markdown(passage)[0]
+    notes.write_text(text, encoding="utf-8")
+    document_to_word(str(notes), str(tmp_path / "notes.docx"))
+    assert r"Let $n \in \N$. We proceed by induction on $n$." in docx_to_markdown(tmp_path / "notes.docx")[0]
+    found = documents.read_document(str(notes)).found
+    assert [f.source_tex for f in found] == [r"n \in \N", "n"]
+    documents.write_docx(documents.read_document(str(notes)), str(listing))
+    assert re.findall(r"\$+([^$]+)\$+", docx_to_markdown(listing)[0]) == [r"n \in \N", "n"]
 
 
 def test_picture_equation_from_a_passage(tmp_path, monkeypatch):

@@ -177,6 +177,47 @@ def _prepare(root, part, formulas, referenced, records):
     root[:] = children(root, part)
 
 
+
+def _title_styles(source):
+    """The paragraph styles pandoc reads as the title, subtitle or date: Word's own, in any language."""
+    ids = {"Title": "title", "Subtitle": "subtitle", "Date": "date"}
+    try:
+        styles = documents._parse(source.read("word/styles.xml"))
+    except (KeyError, ET.ParseError):
+        return ids
+    for style in styles.iter(W + "style"):
+        name = style.find(W + "name")
+        name = (name.get(W + "val") or "").lower() if name is not None else ""
+        if name in ("title", "subtitle", "date") and style.get(W + "styleId"):
+            ids[style.get(W + "styleId")] = name
+    return ids
+
+
+def _one_title(root, styles):
+    """Pandoc keeps only the last paragraph in the Title style (or Subtitle, Date). Join paragraphs in a row
+    into one, with line breaks, and leave a later one in its place as an ordinary paragraph."""
+    body = root.find(W + "body")
+    if body is None:
+        return
+    seen, previous = set(), None
+    for el in list(body):
+        if el.tag in wordmath._MARKERS:
+            continue
+        style = el.find(W + "pPr/" + W + "pStyle") if el.tag == W + "p" else None
+        kind = styles.get(style.get(W + "val")) if style is not None else None
+        if kind and previous is not None and previous[1] == kind:
+            ET.SubElement(ET.SubElement(previous[0], W + "r"), W + "br")
+            previous[0].extend(c for c in el if c.tag != W + "pPr")
+            body.remove(el)
+            continue
+        if kind in seen:
+            el.find(W + "pPr").remove(style)
+            kind = None
+        elif kind:
+            seen.add(kind)
+        previous = (el, kind) if kind else None
+
+
 def _source_body(tex):
     tex = tex.strip().replace("\r\n", "\n").replace("\r", "\n")
     for opening, closing, _ in _DELIMITERS:
@@ -329,6 +370,9 @@ def _cell_maths(nodes):
             # as \Vert so escaping a single bar cannot turn it into a norm.
             tex = node["c"][1].replace(r"\|", r"\Vert ").replace("|", r"\|")
             node["c"][1] = tex.replace("\n", " ").strip()
+        elif node["t"] == "Code":
+            # GFM ends a cell at a bar inside code too, unless it is escaped.
+            node["c"][1] = node["c"][1].replace("|", r"\|")
         elif node["t"] in _INLINE_CONTENT:
             index = _INLINE_CONTENT[node["t"]]
             _cell_maths(node["c"] if index is None else node["c"][index])
@@ -452,6 +496,8 @@ def docx_to_markdown(path) -> tuple[str, list[str]]:
                 if entry.filename in wordmarks.PARTS:
                     root = documents._parse(data)
                     _prepare(root, Path(entry.filename).stem, formulas, referenced, originals)
+                    if entry.filename == "word/document.xml":
+                        _one_title(root, _title_styles(source))
                     data = ET.tostring(root, encoding="utf-8")
                 target.writestr(entry, data)
             # The main story of a partial package can still be read using the minimal DOCX envelope.

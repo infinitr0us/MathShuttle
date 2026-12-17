@@ -90,8 +90,11 @@ def raw_equations(text, fmt, folder=None):
 def match_sources(maths, raw):
     expanded = [Equation(eq.tex, eq.display) for eq in maths]
     matched = documents._matched(expanded, raw)
+    used = {id(m) for m in matched if m is not None}
     for i, eq in enumerate(expanded):
-        if matched[i] is None and len(expanded) == len(raw) and eq.display == raw[i].display:
+        # One source per equation: a second use would put the wrong LaTeX in its place.
+        if (matched[i] is None and len(expanded) == len(raw) and eq.display == raw[i].display
+                and id(raw[i]) not in used):
             # A macro can expand to an entire formula, leaving no common letters for _matched.
             matched[i] = raw[i]
     return [candidate or eq for candidate, eq in zip(matched, expanded)]

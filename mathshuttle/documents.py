@@ -1249,6 +1249,10 @@ def _matched(expanded: List[Equation], raw: List[Equation]) -> "List[Optional[Eq
     import difflib
     out: "List[Optional[Equation]]" = [None] * len(expanded)
     a, b = [_shape(e) for e in expanded], [_shape(e) for e in raw]
+    if len(a) == len(b) and all(x[:2] == y[:2] for x, y in zip(a, b)):
+        # The same equations in the same order. Matching what they show would pair `$n$` with an earlier
+        # `$n \in \N$`, which shows only n once its macro is taken out.
+        return list(raw)
     matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
