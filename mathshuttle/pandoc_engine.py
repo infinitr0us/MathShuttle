@@ -1308,19 +1308,19 @@ def read_omml(text: str, tidy: bool = True) -> List[Equation]:
     if any(mappings) and len(eqs) != len(fragments):
         eqs = _read_json("docx", _omml_docx(raw))  # equations and fragments cannot be paired: texmath's reading
     elif any(mappings):
+        restored = {i: Equation(_tidy.restore(eq.tex, mapping) or "", eq.display)
+                    for i, (eq, mapping) in enumerate(zip(eqs, mappings)) if mapping}
         plain: Optional[List[Equation]] = None
-        for i, (eq, mapping) in enumerate(zip(eqs, mappings)):
-            if not mapping:
+        for (i, candidate), mathml in zip(restored.items(), _batch_mathml(list(restored.values()))):
+            if candidate.tex and mathml is not None:
+                eqs[i] = candidate
                 continue
-            tex = _tidy.restore(eq.tex, mapping)
-            if tex is None or not _converts(tex, eq.display):
-                if plain is None:
-                    plain = _read_json("docx", _omml_docx(raw))
-                if len(plain) != len(eqs):
-                    eqs = plain  # cannot be paired: texmath's own reading for all
-                    break
-                tex = plain[i].tex
-            eqs[i] = Equation(tex, eq.display)
+            if plain is None:
+                plain = _read_json("docx", _omml_docx(raw))
+            if len(plain) != len(eqs):
+                eqs = plain  # cannot be paired: texmath's own reading for all
+                break
+            eqs[i] = plain[i]
     _check_not_empty(eqs, "OMML")
     return eqs
 

@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import __version__, compat, documents, wordmath
-from .convert import tidied
+from .convert import tidied_batch
 from .pandoc_engine import ConversionError, Equation, _collect_math, _run, markdown_blocks, markdown_maths
 from .texsource import Original, SourceTree, _DELIMITERS, _dollar_spans, _pattern, _same_source
 from .wordmath import W
@@ -47,8 +47,10 @@ def read_maths(fragments):
     """Read all number-free fragments together, through the same pipeline as Paste from Word."""
     positions = [i for i, f in enumerate(fragments) if not wordmath.empty(f)]
     values = [""] * len(fragments)
-    for i, eq in zip(positions, documents._read_fragments([fragments[i] for i in positions])):
-        values[i] = tidied(eq).tex if eq is not None else None
+    equations = documents._read_fragments([fragments[i] for i in positions])
+    cleaned = iter(tidied_batch([eq for eq in equations if eq is not None]))
+    for i, eq in zip(positions, equations):
+        values[i] = next(cleaned).tex if eq is not None else None
     return values
 
 

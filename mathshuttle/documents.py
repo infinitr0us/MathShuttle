@@ -258,7 +258,7 @@ class _Collector:
 
 def _read_fragments(fragments: List[ET.Element]) -> List[Optional[Equation]]:
     """The equations of OMML fragments, one per fragment: all in one pandoc
-    run, or one by one if the counts do not match (a fragment texmath skips: None)."""
+    run. Split failed batches until each fragment texmath skips is isolated."""
     if not fragments:
         return []
     xml = "".join(ET.tostring(f, encoding="unicode") for f in fragments)
@@ -267,13 +267,10 @@ def _read_fragments(fragments: List[ET.Element]) -> List[Optional[Equation]]:
         if len(eqs) != len(fragments):
             raise ConversionError("counts differ")
     except ConversionError:
-        eqs = []
-        for f in fragments:
-            try:
-                one = read_omml(ET.tostring(f, encoding="unicode"))
-                eqs.append(one[0] if len(one) == 1 else None)
-            except ConversionError:
-                eqs.append(None)
+        if len(fragments) == 1:
+            return [None]
+        mid = len(fragments) // 2
+        return _read_fragments(fragments[:mid]) + _read_fragments(fragments[mid:])
     return eqs
 
 

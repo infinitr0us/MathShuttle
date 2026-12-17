@@ -74,6 +74,26 @@ def tidied(eq: Equation, display: Optional[bool] = None) -> Equation:
     return Equation(tex, eq.display)
 
 
+def tidied_batch(eqs: List[Equation]) -> List[Equation]:
+    """As tidied, checking all the proposed changes in one pandoc run."""
+    from .pandoc_engine import _batch_mathml
+
+    result = list(eqs)
+    changes, prepared = [], []
+    for i, eq in enumerate(eqs):
+        tex = _tidy.tidy_tex(eq.tex, eq.display)
+        if tex != eq.tex:
+            try:
+                prepared.append(Equation(compat.for_texmath(tex)[0], eq.display))
+            except ConversionError:
+                continue
+            changes.append((i, Equation(tex, eq.display)))
+    for (i, candidate), mathml in zip(changes, _batch_mathml(prepared)):
+        if mathml is not None:
+            result[i] = candidate
+    return result
+
+
 def for_texmath(eq: Equation, src: str, macros: Optional[compat.Macros],
                 target: str = "mathml") -> "tuple[Equation, List[str]]":
     """The equation as texmath gets it, through :func:`compat.for_texmath` (plain-TeX font switches,
