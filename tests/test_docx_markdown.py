@@ -357,6 +357,22 @@ def test_recalled_sources_expand_to_their_equations(tmp_path, text, expected):
     assert re.findall(r"\$([^$]+)\$", docx_to_markdown(passage)[0]) == expected
 
 
+def test_recall_check_reads_the_definitions_as_the_paper_does(tmp_path):
+    # macros from an \input file, one built with \makeatletter, and a style file definition pandoc cannot read
+    (tmp_path / "macros.tex").write_text(r"\newcommand{\actions}{\mathcal{A}}", encoding="utf-8")
+    (tmp_path / "mystyle.sty").write_text("\\def\\maketitlesupplementary\n   {\n   \\newpage\n   \\centering\n   }\n",
+                                          encoding="utf-8")
+    paper = tmp_path / "paper.tex"
+    paper.write_text("\n".join([
+        r"\documentclass{article}", r"\usepackage{mystyle}",
+        r"\makeatletter", r"\def\eqlabel#1{\global\@namedef{p@#1}{equality}\label{#1}}", r"\makeatother",
+        r"\begin{document}", r"\input{macros}", r"Take $i \in \actions$ with",
+        r"\begin{align}", r"x &= 1 \eqlabel{eq:x}", r"\end{align}", r"\end{document}"]), encoding="utf-8")
+    found = documents.read_document(str(paper)).found
+    assert [f.source_tex for f in found] == [r"i \in \actions",
+                                             "\\begin{align}\nx &= 1 \\eqlabel{eq:x}\n\\end{align}"]
+
+
 def test_title_equation_does_not_shift_an_equation_list(tmp_path):
     paper, listing = tmp_path / "same.tex", tmp_path / "list.docx"
     paper.write_text("\n".join([r"\documentclass{article}", r"\newcommand{\R}{\ensuremath{\mathbb{R}}}",

@@ -1224,7 +1224,8 @@ def read_text_document(path: str, fmt: str, expand_macros: bool = False) -> Docu
             result.found.append(Found(eq, where, "" if eq.display else context))
     if not expand_macros:
         from . import wordmarks
-        sources = wordmarks.unexpanded([f.equation for f in result.found], text, fmt, folder)
+        sources = wordmarks.unexpanded([f.equation for f in result.found], text, fmt, folder,
+                                       _local_sources(path, text))
         for found, source in zip(result.found, sources):
             found.source_tex = source.tex
     return result

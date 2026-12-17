@@ -88,11 +88,34 @@ def raw_equations(text, fmt, folder=None):
     return raw, sections
 
 
+def _same(a, b):
+    """The same equation, written the same way: record keys, a \\label anywhere in it."""
+    return key(_LABELS.sub("", a)) == key(_LABELS.sub("", b))
+
+
+_LABELS = re.compile(r"\\label\s*\{[^{}]*\}")
+
+
+def _used(definitions, bodies):
+    """The names of the definitions the bodies use, and of those these use, in the order defined: one
+    that does not read (a \\def\\maketitle of the class) then stops no check of an equation."""
+    seen, todo = set(), _CONTROL.findall("\n".join(bodies))
+    while todo:
+        name = todo.pop()
+        if name in definitions and name not in seen:
+            seen.add(name)
+            todo += _CONTROL.findall(definitions[name])
+    return [name for name in definitions if name in seen]
+
+
+_CONTROL = re.compile(r"\\(?:[A-Za-z@]+|.)")
+
+
 def _expands_to(pairs, definitions):
     """For each (source, equation) pair: whether pandoc, given the definitions as written, reads the source
     as that equation. One pandoc run for all of them (one more for each further definition of a macro
     defined again); a failed run confirms only identical pairs."""
-    same = [key(source.tex) == key(eq.tex) for source, eq in pairs]
+    same = [_same(source.tex, eq.tex) for source, eq in pairs]
     todo = [i for i, ok in enumerate(same) if not ok]
     if not todo or not definitions:
         return same
@@ -109,14 +132,16 @@ def _expands_to(pairs, definitions):
             body = pairs[i][0].tex
             env = re.fullmatch(r"\s*\\begin\s*\{([a-zA-Z]+\*?)\}[\s\S]*\\end\s*\{\1\}\s*", body)
             bodies.append(body if env and env.group(1) in compat._PANDOC_MATH_ENVS else "\\[" + body + "\n\\]")
-        text = "\n".join(texts[min(version, len(texts) - 1)] for texts in by_name.values())
+        chosen = {name: texts[min(version, len(texts) - 1)] for name, texts in by_name.items()}
+        text = "\n".join(chosen[name] for name in _used(chosen, bodies))
+        text = "\\makeatletter\n" + text + "\n\\makeatother"
         try:
             eqs = _read_json("latex", (text + "\n\n" + "\n\n".join(bodies)).encode("utf-8"), sandbox=True)
         except ConversionError:
             continue
         if len(eqs) == len(todo):
             for i, eq in zip(todo, eqs):
-                same[i] = key(eq.tex) == key(pairs[i][1].tex)
+                same[i] = _same(eq.tex, pairs[i][1].tex)
     return same
 
 
@@ -259,12 +284,13 @@ def _definitions(texts):
             for text in texts for d in compat.parse_definitions(text)[0]]
 
 
-def unexpanded(maths, text, fmt, folder=None):
-    """Recover macro calls expanded by pandoc when reading a passage or an equation list."""
-    if not maths or not compat.parse_definitions(text)[0]:
+def unexpanded(maths, text, fmt, folder=None, local=None):
+    """Recover macro calls expanded by pandoc when reading a passage or an equation list. `local`: the
+    text with the files it reads put in (documents._local_sources), for their definitions."""
+    if not maths or not compat.parse_definitions(local or text)[0]:
         return maths
     raw, _ = raw_equations(text, fmt, folder)
-    return match_sources(maths, raw, _definitions([text]))
+    return match_sources(maths, raw, _definitions([local or text]))
 
 
 def sources(path, prep, passage="", fmt="latex"):
