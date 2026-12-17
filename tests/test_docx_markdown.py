@@ -314,6 +314,18 @@ def test_picture_equation_from_a_passage(tmp_path, monkeypatch):
     assert warnings and "picture" in warnings[0]
 
 
+def test_picture_equation_on_several_source_lines(tmp_path, monkeypatch):
+    from mathshuttle import preview
+    png = Path("docs/images/window.png").resolve()
+    monkeypatch.setattr(preview, "render_picture", lambda *a: (str(png), 0.4, 0.2))
+    path = tmp_path / "picture.docx"
+    passage_to_word("Then\n\\[\n\\ce{2H2 + O2 -> 2H2O}\n\\tag{A}\n\\]\nends.", str(path))
+    text, warnings = docx_to_markdown(path)
+    assert "$$\\ce{2H2 + O2 -> 2H2O} \\tag{A}$$" in text
+    assert "begin" not in text and "(A)" not in text and "\\\\" not in text
+    assert warnings and "picture" in warnings[0]
+
+
 def test_text_box_with_alternate_content(tmp_path):
     path = tmp_path / "box.docx"
     path.write_bytes(_omml_docx([
@@ -326,6 +338,22 @@ def test_text_box_with_alternate_content(tmp_path):
     text, warnings = docx_to_markdown(path)
     assert not warnings and "duplicate" not in text
     assert text.index("Before") < text.index("Inside") < text.index("$k$") < text.index("After")
+
+
+def test_every_text_box_of_a_group_of_shapes(tmp_path):
+    path = tmp_path / "group.docx"
+    box = ('<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:txbx>'
+           '<w:txbxContent><w:p><w:r><w:t>%s </w:t></w:r><m:oMath><m:r><m:t>%s</m:t></m:r></m:oMath></w:p>'
+           '</w:txbxContent></wps:txbx></wps:wsp>')
+    path.write_bytes(_omml_docx([
+        '<w:r><w:t>Before </w:t></w:r><w:r><w:drawing>'
+        '<wpg:wgp xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">'
+        + box % ("First", "a") + box % ("Second", "b") + '</wpg:wgp></w:drawing></w:r>',
+        '<w:r><w:t>After</w:t></w:r>']))
+    text, warnings = docx_to_markdown(path)
+    assert not warnings
+    assert (text.index("Before") < text.index("First") < text.index("$a$") < text.index("Second")
+            < text.index("$b$") < text.index("After"))
 
 
 def test_incomplete_sum_is_visible_with_a_warning(tmp_path):

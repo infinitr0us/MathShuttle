@@ -90,14 +90,24 @@ def _prepare(root, part, formulas, referenced, records):
         marker(el)
         if el.tag == W + "drawing":
             # Pandoc reads the contents of VML text boxes, but skips DrawingML boxes.
-            box = el.find(".//" + W + "txbxContent")
-            if box is not None:
-                el = ET.Element(W + "pict")
-                ET.SubElement(ET.SubElement(el, _VML + "shape"), _VML + "textbox").append(box)
+            # A group of shapes or a drawing canvas holds one box per shape.
+            boxes = el.findall(".//" + W + "txbxContent")
+            inner = {id(e) for box in boxes for e in box.iter() if e is not box}
+            picts = []
+            for box in boxes:
+                if id(box) not in inner:
+                    pict = ET.Element(W + "pict")
+                    ET.SubElement(ET.SubElement(pict, _VML + "shape"), _VML + "textbox").append(box)
+                    pict[:] = children(pict, story)
+                    picts.append(pict)
+            if picts:
+                return picts
         if el.tag == W + "r" and books and el.find(W + "drawing") is not None:
             original = records.get(next(reversed(books.values())))
             props = el.find(".//" + _WP + "docPr")
-            if (original and original.picture and props is not None and props.get("descr") == original.body
+            # Pandoc writes each line break of the alt text as spaces.
+            if (original and original.picture and props is not None
+                    and (props.get("descr") or "").split() == original.body.split()
                     and all(c.tag in (W + "rPr", W + "drawing") for c in el)):
                 placeholder = _placeholder(len(formulas))
                 formula = _Formula(ET.Element(M + "oMath"), original.n, original.display, [], story, picture=True)
