@@ -94,24 +94,33 @@ def _bare(tex):
 
 def _expands_to(pairs, definitions):
     """For each (source, equation) pair: whether pandoc, given the definitions as written, reads the source
-    as that equation. One pandoc run for all of them; a failed run confirms only identical pairs."""
+    as that equation. One pandoc run for all of them (one more for each further definition of a macro
+    defined again); a failed run confirms only identical pairs."""
     same = [_bare(source.tex) == _bare(eq.tex) for source, eq in pairs]
     todo = [i for i, ok in enumerate(same) if not ok]
     if not todo or not definitions:
         return same
-    bodies = []
-    for i in todo:
-        body = pairs[i][0].tex
-        env = re.fullmatch(r"\s*\\begin\s*\{([a-zA-Z]+\*?)\}[\s\S]*\\end\s*\{\1\}\s*", body)
-        bodies.append(body if env and env.group(1) in compat._PANDOC_MATH_ENVS else "\\[" + body + "\n\\]")
-    text = "\n".join(definitions) + "\n\n" + "\n\n".join(bodies)
-    try:
-        eqs = _read_json("latex", text.encode("utf-8"), sandbox=True)
-    except ConversionError:
-        return same
-    if len(eqs) == len(todo):
-        for i, eq in zip(todo, eqs):
-            same[i] = _bare(eq.tex) == _bare(pairs[i][1].tex)
+    by_name = {}
+    for name, text in definitions:
+        by_name.setdefault(name, []).append(text)
+    # A macro defined again (\\renewcommand) gives one more set: a source passes with any of them.
+    for version in range(max(len(texts) for texts in by_name.values())):
+        todo = [i for i in todo if not same[i]]
+        if not todo:
+            break
+        bodies = []
+        for i in todo:
+            body = pairs[i][0].tex
+            env = re.fullmatch(r"\s*\\begin\s*\{([a-zA-Z]+\*?)\}[\s\S]*\\end\s*\{\1\}\s*", body)
+            bodies.append(body if env and env.group(1) in compat._PANDOC_MATH_ENVS else "\\[" + body + "\n\\]")
+        text = "\n".join(texts[min(version, len(texts) - 1)] for texts in by_name.values())
+        try:
+            eqs = _read_json("latex", (text + "\n\n" + "\n\n".join(bodies)).encode("utf-8"), sandbox=True)
+        except ConversionError:
+            continue
+        if len(eqs) == len(todo):
+            for i, eq in zip(todo, eqs):
+                same[i] = _bare(eq.tex) == _bare(pairs[i][1].tex)
     return same
 
 
@@ -250,7 +259,7 @@ class _Sources(list):
 
 def _definitions(texts):
     """The macro definitions as written (\\DeclareMathOperator too), for pandoc to read them as it read the text."""
-    return [text[d.span[0]:d.span[1]] if d.span[1] > d.span[0] else d.source
+    return [(d.name, text[d.span[0]:d.span[1]] if d.span[1] > d.span[0] else d.source)
             for text in texts for d in compat.parse_definitions(text)[0]]
 
 
