@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import compat, documents, wordmarks, wordmath
-from .pandoc_engine import MC_NS, ConversionError, split_math_paragraph
+from .pandoc_engine import MC_NS, ConversionError, pandoc_number, split_math_paragraph
 from .texsource import Original
 from .wordmath import DELETED, INSERTED, M, REVISIONS, W
 
@@ -331,6 +331,30 @@ def _tracked_moves(originals, returned, pairs):
     return moved
 
 
+def _settle_versions(rows, paper, macros):
+    """A record's key is what the exporting pandoc read back. Another version can read the same Word maths
+    as other LaTeX (\\mathrm{\\mu m} was \\mu m before 3.15), which is no edit: what this pandoc reads back
+    from the paper's own equation is unchanged too."""
+    from .wordexport import document_to_word
+
+    changed = [r for r in rows if r.status == "changed" and r.original.pandoc != pandoc_number()]
+    if not changed:
+        return
+    exported = io.BytesIO()
+    try:
+        document_to_word(paper, exported, macros, pictures=False)
+        with zipfile.ZipFile(exported) as z:
+            today = wordmarks.manifest(z) or []
+    except (ConversionError, OSError, KeyError, ValueError, ET.ParseError, zipfile.BadZipFile):
+        return  # (the rows stay as the records have them)
+    keys = {}
+    for original in today:
+        keys.setdefault(original.tex, set()).add(original.key)
+    for row in changed:
+        if wordmarks.key(row.returned) in keys.get(row.original.tex, ()):
+            row.status, row.note = "unchanged", ""
+
+
 def compare(returned_docx, paper_tex, macros=None) -> CompareResult:
     """Compare accepted Word equations to their export, retaining comments and revision authors."""
     from .wordexport import document_to_word
@@ -408,6 +432,7 @@ def compare(returned_docx, paper_tex, macros=None) -> CompareResult:
         if original and eq.accepted:
             after = original.n
     rows.extend(absent(i) for i in missing)
+    _settle_versions(rows, paper, macros)
     return CompareResult(docx, paper, rows, macros, originals=originals)
 
 

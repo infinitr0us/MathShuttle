@@ -13,6 +13,8 @@ their SHA-256 sums and what each release was tested with.
 - With pandoc 3.15, `\backslash` arrived in Office as the set-minus sign.
 - With pandoc 3.15, symbols from Word and PowerPoint came back inside a needless `\mathrm`:
   `\mathrm{\Omega}` for `\Omega`, and `\mathrm{\hbar}`, which prints a different symbol, for `\hbar`.
+- Compare no longer calls an equation changed because another pandoc version made the Word file
+  (`\mathrm{\mu m}`, exported with 3.14 and compared with 3.15).
 - Word's stacked fraction without a bar or brackets came back as `\binom`, which adds parentheses. It
   is now two rows without brackets. Real binomials stay `\binom`.
 

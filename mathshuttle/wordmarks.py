@@ -13,7 +13,7 @@ from pathlib import Path
 from . import __version__, compat, documents, wordmath
 from .convert import tidied_batch
 from .pandoc_engine import (ConversionError, Equation, _collect_math, _read_json, _run, markdown_blocks,
-                            markdown_maths)
+                            markdown_maths, pandoc_number)
 from .texsource import Original, SourceTree, _DELIMITERS, _dollar_spans, _pattern, _same_source
 from .wordmath import W
 
@@ -338,6 +338,7 @@ def _xml(root):
 def _custom_part(parts, path, records, hashes):
     manifest = ET.Element("{%s}equations" % NS, source=Path(path).name, version=__version__)
     manifest.set("files", json.dumps(hashes, ensure_ascii=False))
+    manifest.set("pandoc", pandoc_number())
     for eq in records:
         entry = ET.SubElement(manifest, "eq", n=str(eq.n), tex=eq.tex, display=str(int(eq.display)), section=eq.section,
                               file=eq.file, occurrence=str(eq.occurrence), count=str(eq.count), key=eq.key,
@@ -452,7 +453,8 @@ def manifest(z, main_file=None):
                               int(el.get("count", 0)), json.loads(el.get("labels", "[]")),
                               json.loads(el.get("numbers", "[]")), el.attrib["key"], el.get("picture") == "1",
                               hashes.get(el.get("file", ""), ""), el.get("before", ""), el.get("after", ""),
-                              el.get("macro", ""), el.get("uniqueContext") != "0")
+                              el.get("macro", ""), el.get("uniqueContext") != "0",
+                              pandoc=root.get("pandoc", ""))
             if "files" not in root.attrib:
                 # Earlier exports dropped control-word spaces. The saved literal can recover them.
                 source_key = key(record.body)

@@ -1,9 +1,14 @@
 """What differs between pandoc 3.15 (texmath 0.13.5) and older ones comes out the same."""
+import re
+import zipfile
+
 import pytest
 
 from mathshuttle import pandoc_engine as engine
+from mathshuttle.compare import compare
 from mathshuttle.convert import convert
 from mathshuttle.tidy import tidy_tex
+from mathshuttle.wordexport import document_to_word
 
 MATHML = '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">%s</math>'
 OMML = '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">%s</m:oMath>'
@@ -95,3 +100,36 @@ def test_a_stack_next_to_something_in_brackets():
 def test_a_stack_under_a_sum_is_a_substack():
     sub = '<m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/><m:supHide m:val="on"/></m:naryPr><m:sub>%s</m:sub><m:sup/><m:e>%s</m:e></m:nary>'
     assert from_omml(sub % (stack("i", "j"), run("x"))) == r"\sum_{\substack{i \\ j}}x"
+
+
+def exported_by(tmp_path, pandoc, key):
+    """A paper's Word file whose record of the first equation is what another pandoc read back."""
+    paper, made, other = tmp_path / "paper.tex", tmp_path / "made.docx", tmp_path / "returned.docx"
+    paper.write_text(r"A gap of $5\,\mathrm{\mu m}$ and $x=2$.")
+    document_to_word(str(paper), str(made))
+    with zipfile.ZipFile(made) as old, zipfile.ZipFile(other, "w") as new:
+        for name in old.namelist():
+            data = old.read(name).decode("utf-8") if name.endswith(".xml") else old.read(name)
+            if name == "customXml/item1.xml":
+                assert ' pandoc="%s"' % engine.pandoc_number() in data
+                data = re.sub(' pandoc="[^"]*"', pandoc, data)
+                data = re.sub(r'(<eq n="1"[^>]*? key=")[^"]*', lambda m: m[1] + key, data)
+            new.writestr(name, data)
+    return other, paper
+
+
+@pytest.mark.parametrize("pandoc", ["", ' pandoc="0.1"'])  # MathShuttle 0.10.0 and older wrote none
+def test_compare_with_a_file_another_pandoc_made(tmp_path, pandoc):
+    returned, paper = exported_by(tmp_path, pandoc, r"5\ \mu m")
+    assert [r.status for r in compare(returned, paper).rows] == ["unchanged", "unchanged"]
+
+
+def test_compare_still_sees_an_edit_in_a_file_another_pandoc_made(tmp_path):
+    returned, paper = exported_by(tmp_path, ' pandoc="0.1"', r"5\ \mu m")
+    paper.write_text(r"A gap of $6\,\mathrm{\mu m}$ and $x=2$.")  # the paper went on: its record no longer applies
+    assert [r.status for r in compare(returned, paper).rows] == ["changed", "unchanged"]
+
+
+def test_compare_trusts_the_record_of_the_same_pandoc(tmp_path):
+    returned, paper = exported_by(tmp_path, ' pandoc="%s"' % engine.pandoc_number(), r"5\ \mu m")
+    assert [r.status for r in compare(returned, paper).rows] == ["changed", "unchanged"]

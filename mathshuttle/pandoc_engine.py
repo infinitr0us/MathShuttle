@@ -164,6 +164,11 @@ def pandoc_version() -> str:
     return _pandoc_version
 
 
+def pandoc_number() -> str:
+    """``3.15`` of ``pandoc 3.15`` (``pandoc.exe 3.1`` in older Windows builds)."""
+    return pandoc_version().split()[-1]
+
+
 def _scan_texmath_version(path: str) -> Optional[str]:
     """The ``texmath-<version>`` Haskell package id embedded in a (statically linked) pandoc.  Cabal
     shortens the ids on macOS (vowels dropped, as in ``pndc-cl-3.14-..``): Homebrew's pandoc carries

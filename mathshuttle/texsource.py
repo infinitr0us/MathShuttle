@@ -35,6 +35,7 @@ class Original:
     macro: str = ""
     unique_context: bool = True
     legacy_key: bool = False  # older Word records omitted spaces even after TeX control words
+    pandoc: str = ""  # the version that read the key back ("" before MathShuttle 0.10.1)
 
     @property
     def body(self):
