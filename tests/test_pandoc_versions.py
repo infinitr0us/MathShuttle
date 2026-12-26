@@ -149,3 +149,9 @@ def test_compare_keeps_an_edit_that_equals_a_later_value_of_the_macro(tmp_path):
                 data = re.sub(b' pandoc="[^"]*"', b"", data)
             new.writestr(name, data)
     assert [r.status for r in compare(returned, paper).rows] == ["changed", "unchanged"]
+
+
+def test_compare_exports_the_paper_again_only_in_doubt(tmp_path, monkeypatch):
+    returned, paper = exported_by(tmp_path, ' pandoc="0.1"', "6x")  # another number: an edit whatever the version
+    monkeypatch.setattr("mathshuttle.wordexport.document_to_word", lambda *a, **k: pytest.fail("not needed"))
+    assert [r.status for r in compare(returned, paper).rows] == ["changed", "unchanged"]

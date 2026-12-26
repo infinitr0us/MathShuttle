@@ -331,13 +331,20 @@ def _tracked_moves(originals, returned, pairs):
     return moved
 
 
+def _content(tex):
+    """The letters, digits and operators of an equation, without the commands and braces around them."""
+    return re.sub(r"\\(?:begin|end)\{\w+\*?\}|\\[a-zA-Z@]+|_|[^\w+\-=<>*/|]", "", tex)
+
+
 def _settle_versions(rows, paper, macros):
     """A record's key is what the exporting pandoc read back. Another version can read the same Word maths
     as other LaTeX (\\mathrm{\\mu m} was \\mu m before 3.15), which is no edit: what this pandoc reads back
     from the paper's own equation is unchanged too."""
     from .wordexport import document_to_word
 
-    changed = [r for r in rows if r.status == "changed" and r.original.pandoc != pandoc_number()]
+    # Versions differ in the commands and braces only: other content is an edit, and needs no second export.
+    changed = [r for r in rows if r.status == "changed" and r.original.pandoc != pandoc_number()
+               and _content(r.original.key) == _content(r.returned)]
     if not changed:
         return
     exported = io.BytesIO()
