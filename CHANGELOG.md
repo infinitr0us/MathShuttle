@@ -3,7 +3,7 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
-## 0.10.1 (unreleased)
+## 0.10.1 (2026-12-26)
 
 ### Changed
 - Works with pandoc 3.15, which *Download pandoc* and `get-pandoc` now install (3.14 before). Older

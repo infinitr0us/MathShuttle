@@ -332,8 +332,9 @@ def _tracked_moves(originals, returned, pairs):
 
 
 def _content(tex):
-    """The letters, digits and operators of an equation, without the commands and braces around them."""
-    return re.sub(r"\\(?:begin|end)\{\w+\*?\}|\\[a-zA-Z@]+|_|[^\w+\-=<>*/|]", "", tex)
+    """The letters, digits and operators of an equation, without the commands and braces around them.
+    (A record has no spaces: the row break of \\\\w = 3 must not be read as a command \\w.)"""
+    return re.sub(r"\\genfrac(?:\{[^{}]*\}){4}|\\(?:begin|end)\{\w+\*?\}|\\[a-zA-Z@]+|\\[\s\S]|_|[^\w+\-=<>*/|]", "", tex)
 
 
 def _settle_versions(rows, paper, macros):

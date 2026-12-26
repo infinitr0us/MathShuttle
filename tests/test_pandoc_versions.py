@@ -5,7 +5,7 @@ import zipfile
 import pytest
 
 from mathshuttle import pandoc_engine as engine
-from mathshuttle.compare import compare
+from mathshuttle.compare import _content, compare
 from mathshuttle.convert import convert
 from mathshuttle.tidy import tidy_tex
 from mathshuttle.wordexport import document_to_word
@@ -102,10 +102,10 @@ def test_a_stack_under_a_sum_is_a_substack():
     assert from_omml(sub % (stack("i", "j"), run("x"))) == r"\sum_{\substack{i \\ j}}x"
 
 
-def exported_by(tmp_path, pandoc, key):
+def exported_by(tmp_path, pandoc, key, tex=r"A gap of $5\,\mathrm{\mu m}$ and $x=2$."):
     """A paper's Word file whose record of the first equation is what another pandoc read back."""
     paper, made, other = tmp_path / "paper.tex", tmp_path / "made.docx", tmp_path / "returned.docx"
-    paper.write_text(r"A gap of $5\,\mathrm{\mu m}$ and $x=2$.")
+    paper.write_text(tex)
     document_to_word(str(paper), str(made))
     with zipfile.ZipFile(made) as old, zipfile.ZipFile(other, "w") as new:
         for name in old.namelist():
@@ -155,3 +155,19 @@ def test_compare_exports_the_paper_again_only_in_doubt(tmp_path, monkeypatch):
     returned, paper = exported_by(tmp_path, ' pandoc="0.1"', "6x")  # another number: an edit whatever the version
     monkeypatch.setattr("mathshuttle.wordexport.document_to_word", lambda *a, **k: pytest.fail("not needed"))
     assert [r.status for r in compare(returned, paper).rows] == ["changed", "unchanged"]
+
+
+@pytest.mark.parametrize("record,returned", [
+    (r"\begin{aligned}h&=5\ \mu m\\w&=3\ \mu m\end{aligned}",
+     "\\begin{aligned}\nh & = 5\\ \\mathrm{\\mu m} \\\\\nw & = 3\\ \\mathrm{\\mu m}\n\\end{aligned}"),
+    (r"\genfrac{}{}{0pt}{}{n}{k}", r"\begin{matrix} n \\ k \end{matrix}"),
+    (r"^{14}\mathrm{C}", r"{}^{14}\mathrm{C}"),
+])
+def test_the_content_of_an_equation_is_the_same_for_every_version(record, returned):
+    assert _content(record) == _content(returned)
+
+
+def test_compare_with_rows_another_pandoc_made(tmp_path):
+    tex = "\\begin{align}\nh &= 5\\,\\mathrm{\\mu m} \\\\\nw &= 3\\,\\mathrm{\\mu m}\n\\end{align}"
+    returned, paper = exported_by(tmp_path, ' pandoc="0.1"', r"\begin{aligned}h&amp;=5\ \mu m\\w&amp;=3\ \mu m\end{aligned}", tex)
+    assert [r.status for r in compare(returned, paper).rows] == ["unchanged"]

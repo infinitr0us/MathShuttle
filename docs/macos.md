@@ -1,8 +1,8 @@
 # MathShuttle on macOS
 
 The same code runs on macOS: the window, every conversion, the command line, **Open file…**, the LaTeX
-preview and the tests (checked on macOS 27.2 with Python 3.12 / Tk 9.0 and Python 3.9 / Tk 8.6, pandoc
-3.14 from Homebrew, MacTeX 2026). Install pandoc with `brew install pandoc`, then either
+preview and the tests (checked on macOS 27.3 with Python 3.12 / Tk 9.0, pandoc 3.15 and MacTeX 2026;
+earlier also with Python 3.9 / Tk 8.6). Install pandoc with `brew install pandoc`, then either
 
 * `MathShuttle.app`: the standalone app (no Python needed), from the release zip or built with
   `./build_app.sh` (see [Building the app](development.md#building-the-app-macos)); drag it into
