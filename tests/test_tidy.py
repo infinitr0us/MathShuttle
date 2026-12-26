@@ -55,9 +55,7 @@ def test_tidy_can_be_switched_off(name):
 
 def test_without_tidy_texmath_misreads_these():
     raw = convert(fixture("softmax", "mathml"), "mathml", "latex", wrapper="bare", tidy=False).text
-    assert raw.startswith("{softmax}")
-    raw = convert(fixture("binom", "mathml"), "mathml", "latex", wrapper="bare", tidy=False).text
-    assert "\\frac" in raw
+    assert raw.startswith("{softmax}")  # (the binomial it misread too, before pandoc 3.15)
 
 
 def test_tidied_latex_round_trips():

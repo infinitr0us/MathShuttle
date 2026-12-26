@@ -3,6 +3,19 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
+## 0.10.1 (unreleased)
+
+### Changed
+- Works with pandoc 3.15, which *Download pandoc* and `get-pandoc` now install (3.14 before). Older
+  versions keep working.
+
+### Fixed
+- With pandoc 3.15, `\backslash` arrived in Office as the set-minus sign.
+- With pandoc 3.15, symbols from Word and PowerPoint came back inside a needless `\mathrm`:
+  `\mathrm{\Omega}` for `\Omega`, and `\mathrm{\hbar}`, which prints a different symbol, for `\hbar`.
+- Word's stacked fraction without a bar or brackets came back as `\binom`, which adds parentheses. It
+  is now two rows without brackets. Real binomials stay `\binom`.
+
 ## 0.10.0 (2026-12-17)
 
 ### New

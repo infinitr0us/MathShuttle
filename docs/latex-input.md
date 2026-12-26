@@ -65,12 +65,12 @@ equations in the input, which one. texmath's own message follows below it.
 
 ## Symbols texmath gets wrong
 
-texmath 0.13 writes `\mathbf{x}` as bold *italic*, `\|` and a sized `\lVert` / `\rVert`
+Before pandoc 3.15, texmath writes `\mathbf{x}` as bold *italic*, `\|` and a sized `\lVert` / `\rVert`
 (`\left\lVert`, so also a `\norm{x}` from `\DeclarePairedDelimiter`) as "parallel to" (U+2225, not
 the norm bar U+2016), `\setminus` as a backslash and `\varnothing` as a diameter sign. MathShuttle
-corrects these. They are reported to texmath ([#307](https://github.com/jgm/texmath/issues/307),
-fixed for the next pandoc release; [#312](https://github.com/jgm/texmath/issues/312),
-[#313](https://github.com/jgm/texmath/issues/313)).
+corrects these with an older pandoc. They were reported to texmath
+([#307](https://github.com/jgm/texmath/issues/307), [#312](https://github.com/jgm/texmath/issues/312),
+[#313](https://github.com/jgm/texmath/issues/313)) and are fixed in pandoc 3.15.
 
 ## Macros
 

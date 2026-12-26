@@ -24,7 +24,7 @@ from typing import BinaryIO, Callable, NamedTuple, Optional, Tuple
 
 from .paths import local_data_dir
 
-PANDOC_VERSION = "3.14"
+PANDOC_VERSION = "3.15"
 _RELEASE_URL = "https://github.com/jgm/pandoc/releases/download/" + PANDOC_VERSION + "/"
 _MAX_DOWNLOAD = 200_000_000
 _MIN_FREE = 400_000_000
@@ -52,16 +52,16 @@ class Asset(NamedTuple):
 
 
 _ASSETS = {
-    ("win32", "x86_64"): Asset("pandoc-3.14-windows-x86_64.zip", 43614099,
-                               "0144b96e8c7b023fd382ec5ef5bdc475e873f1019d6fa72502492df2c9a94a3b"),
-    ("darwin", "arm64"): Asset("pandoc-3.14-arm64-macOS.zip", 43712865,
-                               "58d6593884fec9d4424b641b92503c316d9c36decb2891ff8d73ae74dd3b6304"),
-    ("darwin", "x86_64"): Asset("pandoc-3.14-x86_64-macOS.zip", 27490795,
-                                "891708579061e7b1c1a6ce0df30ebb3cb2b6d0ca045ed3c8554ab830c1e0c270"),
-    ("linux", "x86_64"): Asset("pandoc-3.14-linux-amd64.tar.gz", 36635549,
-                               "c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8"),
-    ("linux", "arm64"): Asset("pandoc-3.14-linux-arm64.tar.gz", 39208196,
-                              "c692f3d78a415741bbbac4cdbbbe26fa7edca1f43d2301b982fbf4009cc8cf7f"),
+    ("win32", "x86_64"): Asset("pandoc-3.15-windows-x86_64.zip", 46261717,
+                               "e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247"),
+    ("darwin", "arm64"): Asset("pandoc-3.15-arm64-macOS.zip", 46507246,
+                               "71b87dae3a842e217588afcc2a263562eed7e97c262b15793721d7a687f17903"),
+    ("darwin", "x86_64"): Asset("pandoc-3.15-x86_64-macOS.zip", 30539068,
+                                "90e0c66d00fb4dd2333c11d26498f57093548a68e58a1d0f5ffe874dd8624ca8"),
+    ("linux", "x86_64"): Asset("pandoc-3.15-linux-amd64.tar.gz", 38867415,
+                               "b1b952cf00581713d9141f571b1855bc40fc766061ea97e51bba6f48efa0ddac"),
+    ("linux", "arm64"): Asset("pandoc-3.15-linux-arm64.tar.gz", 41672664,
+                              "715e5137b7594c243c4f5462ebae6d62d9d3f5bfa826f4ae833ade5e40a07052"),
 }
 
 

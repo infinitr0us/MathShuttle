@@ -642,7 +642,7 @@ def test_pandoc_missing_offers_a_download(app, monkeypatch, tmp_path):
     assert pump(app, until=lambda: app._banner is None)
     assert state["resets"] == 1
     assert app.engine_var.get() == "pandoc (test)"
-    assert "pandoc 3.14 installed" in app.status_var.get()
+    assert "pandoc 3.15 installed" in app.status_var.get()
 
 
 def test_pandoc_download_failure_can_be_retried(app, monkeypatch):

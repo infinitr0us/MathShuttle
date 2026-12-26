@@ -31,14 +31,14 @@ EXE = "pandoc.exe" if os.name == "nt" else "pandoc"
 @pytest.fixture(scope="session")
 def program(tmp_path_factory):
     if os.name != "nt":
-        return b'#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "pandoc ${TEST_PANDOC_VERSION:-3.14}"\n'
+        return b'#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "pandoc ${TEST_PANDOC_VERSION:-3.15}"\n'
     # Windows includes the .NET Framework compiler. Build a real console executable once.
     folder = tmp_path_factory.mktemp("version-program")
     source = folder / "Version.cs"
     source.write_text('class Version { static int Main(string[] args) {'
                       'if (args.Length != 1 || args[0] != "--version") return 1;'
                       'System.Console.WriteLine("pandoc " + '
-                      '(System.Environment.GetEnvironmentVariable("TEST_PANDOC_VERSION") ?? "3.14"));'
+                      '(System.Environment.GetEnvironmentVariable("TEST_PANDOC_VERSION") ?? "3.15"));'
                       'return 0; } }', encoding="ascii")
     compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
     exe = folder / EXE
@@ -113,10 +113,10 @@ def release(server, filename, members):
     return {"url": base + filename, "asset": fetch.Asset(filename, len(body), hashlib.sha256(body).hexdigest())}
 
 
-@pytest.mark.parametrize("filename,prefix", [("release.zip", "pandoc-3.14/"), ("release.tar.gz", "pandoc-3.14/bin/")])
+@pytest.mark.parametrize("filename,prefix", [("release.zip", "pandoc-3.15/"), ("release.tar.gz", "pandoc-3.15/bin/")])
 def test_installs_only_binary_and_licences(server, data_folder, filename, prefix, program):
     assert fetch.installed_pandoc() is None
-    for version in ("3.9", "3.14.1", "notes"):
+    for version in ("3.9", "3.15.1", "notes"):
         other = data_folder.parent / version
         other.mkdir(parents=True)
         (other / "keep").touch()
@@ -125,13 +125,13 @@ def test_installs_only_binary_and_licences(server, data_folder, filename, prefix
     exe = Path(fetch.install(**source))
     assert exe == data_folder / EXE
     assert fetch.installed_pandoc() == str(exe)
-    assert subprocess.check_output([str(exe), "--version"]).splitlines()[0] == b"pandoc 3.14"
+    assert subprocess.check_output([str(exe), "--version"]).splitlines()[0] == b"pandoc 3.15"
     if os.name != "nt":
         assert stat.S_IMODE(exe.stat().st_mode) == 0o755
     assert {p.name for p in data_folder.iterdir()} == {EXE, "COPYRIGHT.txt", "COPYING"}
     assert (data_folder / "COPYING").read_bytes() == b"licence"
     assert not (data_folder.parent / "3.9").exists()
-    assert all((data_folder.parent / name / "keep").exists() for name in ("3.14.1", "notes"))
+    assert all((data_folder.parent / name / "keep").exists() for name in ("3.15.1", "notes"))
 
 
 @pytest.mark.parametrize("field", ["size", "sha256"])
@@ -189,8 +189,8 @@ def test_unsafe_members_are_never_installed(server, data_folder, filename, progr
 
 def test_invalid_version_does_not_publish_or_remove_a_working_copy(server, data_folder, program, monkeypatch):
     source = release(server, "release.zip", [(EXE, program), ("COPYING", b"licence")])
-    monkeypatch.setenv("TEST_PANDOC_VERSION", "3.140")
-    with pytest.raises(fetch.FetchError, match="3.14"):
+    monkeypatch.setenv("TEST_PANDOC_VERSION", "3.150")
+    with pytest.raises(fetch.FetchError, match="3.15"):
         fetch.install(**source)
     assert list(data_folder.iterdir()) == []
     (data_folder / EXE).write_bytes(b"previous copy")
@@ -216,7 +216,7 @@ def test_concurrent_installers_publish_a_working_binary(server, data_folder, pro
 def test_platform_assets(monkeypatch, system, machine, filename):
     monkeypatch.setattr(sys, "platform", system)
     monkeypatch.setattr(fetch.platform, "machine", lambda: machine)
-    assert fetch._release_asset().name == "pandoc-3.14-" + filename
+    assert fetch._release_asset().name == "pandoc-3.15-" + filename
 
 
 def test_unsupported_platform(monkeypatch):
@@ -329,7 +329,7 @@ def test_cli_installs_local_release(server, data_folder, isolated_engine, monkey
     monkeypatch.setattr(fetch, "install", lambda **kwargs: install(**source, **kwargs))
     assert main(["get-pandoc"] + (["--force"] if force else [])) == 0
     output = capsys.readouterr()
-    assert "pandoc 3.14" in output.out and str(data_folder / EXE) in output.out
+    assert "pandoc 3.15" in output.out and str(data_folder / EXE) in output.out
     assert "100%" in output.err
     assert fetch.installed_pandoc() == str(data_folder / EXE)
 

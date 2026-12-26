@@ -8,7 +8,9 @@ and its MathML reader drops some of the meaning:
   back as s*o*f*t*m*a*x;
 * bold italic symbols (``\\boldsymbol{\\theta}``, ``\\bm{w}``) become ``\\mathbf{θ}`` / ``\\mathbf{w}``
   (bold upright, and a raw θ that pdfLaTeX rejects);
-* a binomial with ``linethickness="0"`` becomes ``\\left( \\frac{n}{k} \\right)``;
+* a binomial with ``linethickness="0"`` becomes ``\\left( \\frac{n}{k} \\right)`` (before pandoc 3.15), and a
+  stack without brackets becomes ``\\binom``, which prints some;
+* an upright symbol becomes ``\\mathrm{\\Omega}``, ``\\mathrm{\\hbar}`` (since pandoc 3.15);
 * a cell of an aligned block becomes ``a & {= b}``: the group loses the spacing of the relation;
 * ``cases`` becomes ``\\left\\{ \\begin{matrix} ... \\end{matrix} \\right.``, sums carry
   ``\\limits`` even in display maths, scripts may be empty (``x_{i}^{}``).
@@ -267,10 +269,41 @@ def _split_styled_runs(fragment: ET.Element, m: str) -> None:
             parent.insert(index + offset, new)
 
 
+def _plain_stacks(fragment: ET.Element, m: str) -> None:
+    """A fraction without a bar (m:type noBar) is a binomial inside its brackets.  Word's "stack" has
+    none, or invisible ones (how pandoc writes \\genfrac{}{}{0pt}{}): texmath reads \\binom there too,
+    which adds parentheses.  Two rows of a matrix keep what it shows, as in :func:`mark_identifiers`."""
+    parents = {child: parent for parent in fragment.iter() for child in parent}
+    for frac in list(fragment.iter(m + "f")):
+        kind = frac.find("%sfPr/%stype" % (m, m))
+        parts = [frac.find(m + "num"), frac.find(m + "den")]
+        if kind is None or kind.get(m + "val") != "noBar" or None in parts:
+            continue
+        stack, inside = frac, parents.get(frac)
+        fence = parents.get(inside)
+        if fence is not None and fence.tag == m + "d" and len(fence.findall(m + "e")) == 1 \
+                and [e for e in inside if e.tag not in (m + "argPr", m + "ctrlPr")] == [frac]:
+            brackets = [fence.find("%sdPr/%s%s" % (m, m, side)) for side in ("begChr", "endChr")]
+            if any(b is None or b.get(m + "val") for b in brackets):  # an absent one is a parenthesis
+                continue
+            stack = fence
+        if parents.get(stack) is None:
+            continue
+        matrix = ET.Element(m + "m")
+        for part in parts:
+            part.tag = m + "e"
+            ET.SubElement(matrix, m + "mr").append(part)
+        matrix.tail = stack.tail
+        parent = parents[stack]
+        parent[list(parent).index(stack)] = matrix
+        parents[matrix] = parent
+
+
 def mark_omml(fragment: ET.Element, mapping: Dict[str, str], ns: str, start: int = 0) -> None:
     """:func:`mark_identifiers` for OMML: upright multi-letter runs, function names (m:fName),
     upright single letters (``\\mathrm{d}``) and bold italic symbols get placeholders."""
     m = "{%s}" % ns
+    _plain_stacks(fragment, m)
     _split_styled_runs(fragment, m)
     names = {id(r) for f in fragment.iter(m + "fName") for r in f.iter(m + "r")}
     # The OMML reader turns a limLow on max into \max_x even inline. A marked base keeps
@@ -621,7 +654,23 @@ def _symbol_commands(tex: str) -> str:
     # ℓ: texmath writes \mathcal{l}, but calligraphic letters are capitals only
     tex = re.sub(r"\{\\mathcal\{l\}\}|\\mathcal\{l\}", r"\\ell", tex)
     # Word's italic run around ∇ / ∂ (symbols \mathit does not change)
-    return re.sub(r"\\mathit\{\\(nabla|partial)\}", r"\\\1", tex)
+    tex = re.sub(r"\\mathit\{\\(nabla|partial)\}", r"\\\1", tex)
+    return outside_text(_UPRIGHT_SYMBOLS, _without_mathrm, tex)
+
+
+# \mathrm around symbols only (no letter, no group): \mathrm{\Omega}, \mathrm{\hbar}, \mathrm{\_}
+_UPRIGHT_SYMBOLS = r"\\mathrm\{((?:\\[a-zA-Z]+ *|\\_|[0-9.,:;!?'()+*/=<>|-])+)\}"
+
+
+def _without_mathrm(m: "re.Match") -> str:
+    """The symbols of an upright run (m:sty p, mathvariant="normal") as they are.  Word and pandoc mark
+    symbols upright that LaTeX has in one shape only; texmath writes \\mathrm for that since pandoc 3.15,
+    which at best changes nothing (\\Omega) and at worst the glyph (\\hbar)."""
+    symbols = m.group(1).rstrip()
+    if re.search(r"[_^]\s*$", m.string[:m.start()]):
+        return "{%s}" % symbols
+    follows = m.string[m.end():m.end() + 1]
+    return symbols + (" " if re.search(r"\\[a-zA-Z]+$", symbols) and re.match("[a-zA-Z@]", follows) else "")
 
 
 _RELATION_IN = re.compile(r"[=<>]|\\(?:leq?|geq?|neq?|approx|equiv|sim|in|subset|to|rightarrow|Rightarrow|mapsto|"

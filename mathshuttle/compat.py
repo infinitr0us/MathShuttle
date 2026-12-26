@@ -41,11 +41,13 @@ _SCOPE_ENDS = frozenset(("&", "\\\\", "\\cr", "\\right", "\\middle", "$", "\\)")
 _RENAMES = {"\\notag": "\\nonumber", "\\mathbbm": "\\mathbb", "\\mathbbmss": "\\mathbb", "\\Bbb": "\\mathbb",
             "\\frak": "\\mathfrak", "\\textup": "\\textrm", "\\textsc": "\\textrm", "\\hbox": "\\mbox",
             "\\hphantom": "\\phantom"}
-# symbols texmath 0.13 writes as the wrong character: \| as U+2225 PARALLEL TO (not U+2016, a norm),
-# \setminus and \backslash swapped (a backslash and U+2216), \varnothing as U+2300 DIAMETER SIGN.
-# One pass: \backslash -> \setminus is not renamed again.
-_SYMBOLS = {"\\|": "\\Vert", "\\setminus": "\\smallsetminus", "\\backslash": "\\setminus",
-            "\\varnothing": "\\emptyset"}
+# symbols texmath before 0.13.4 (pandoc before 3.15) writes as the wrong character: \| as U+2225 PARALLEL TO
+# (not U+2016, a norm), \setminus as a backslash, \varnothing as U+2300 DIAMETER SIGN.  The names used
+# instead give the right character with either version.
+_SYMBOLS = {"\\|": "\\Vert", "\\setminus": "\\smallsetminus", "\\varnothing": "\\emptyset"}
+# \backslash came out as U+2216 there, and \setminus is the only name for a backslash; since 0.13.4 it is
+# the other way round (pandoc_engine.backslash_command).  After _SYMBOLS, which rewrites the \setminus typed.
+_BACKSLASH = re.compile(r"\\backslash(?![a-zA-Z@])")
 # texmath reads these Unicode operators correctly but emits different glyphs for their commands.
 _OFFICE_SYMBOLS = {
     "\\leqslant": "⩽", "\\geqslant": "⩾", "\\amalg": "⨿",
@@ -1547,6 +1549,9 @@ def for_texmath(tex: str, macros: Optional[Macros] = None, target: str = "mathml
     out = _font_switches(out)
     out = _rename(out, _RENAMES, hits)
     out = _rename(out, _SYMBOLS, [])
+    if _BACKSLASH.search(out):
+        from .pandoc_engine import backslash_command
+        out = _rename(out, {"\\backslash": backslash_command()}, [])
     out = _sized_norms(out)
     if target in ("mathml", "omml"):
         out = _rename(out, _OFFICE_SYMBOLS, [])

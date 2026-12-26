@@ -73,13 +73,14 @@ _pandoc_version: Optional[str] = None
 _texmath_version: Optional[str] = None
 _api_version: Optional[list] = None
 _mathml_flag: Optional[str] = None
+_backslash: Optional[str] = None
 
 
 def reset_pandoc() -> None:
     """Look up the executable, its versions and supported options again on next use."""
-    global _pandoc_path, _pandoc_version, _texmath_version, _api_version, _mathml_flag
+    global _pandoc_path, _pandoc_version, _texmath_version, _api_version, _mathml_flag, _backslash
     _pandoc_path = _pandoc_version = _texmath_version = None
-    _api_version = _mathml_flag = None
+    _api_version = _mathml_flag = _backslash = None
 
 
 def _env_pandoc() -> "tuple[str, Optional[str]]":
@@ -240,6 +241,16 @@ def _mathml_flags() -> List[str]:
         except ConversionError:
             _mathml_flag = "--mathml"  # pandoc < 3.7 (deprecated spelling)
     return [_mathml_flag]
+
+
+def backslash_command() -> str:
+    """The command this pandoc writes as a backslash: texmath before 0.13.4 had \\backslash and \\setminus
+    swapped.  Asked of pandoc itself, since a build can carry another texmath than the release did."""
+    global _backslash
+    if _backslash is None:
+        out, _ = _run(["-f", "latex", "-t", "html", *_mathml_flags()], b"$a \\backslash b$")
+        _backslash = "\\setminus" if "\u2216" in out.decode("utf-8", "replace") else "\\backslash"
+    return _backslash
 
 
 # The TeX in the message keeps its line breaks (continuation lines indented by two spaces),
