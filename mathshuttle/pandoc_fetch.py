@@ -20,7 +20,7 @@ import urllib.request
 import zipfile
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO, Callable, NamedTuple, Optional, Tuple
+from typing import BinaryIO, Callable, List, NamedTuple, Optional, Tuple
 
 from .paths import local_data_dir
 
@@ -81,10 +81,22 @@ def _folder() -> Path:
     return Path(local_data_dir()) / "pandoc" / PANDOC_VERSION
 
 
+def _downloaded() -> List[Tuple[Tuple[int, ...], Path]]:
+    """The version folders, oldest first."""
+    try:
+        folders = [p for p in _folder().parent.iterdir() if re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", p.name)]
+    except OSError:
+        return []
+    return sorted((tuple(map(int, p.name.split("."))), p) for p in folders)
+
+
 def installed_pandoc() -> Optional[str]:
-    """Return the downloaded binary's path if it exists."""
-    path = _folder() / _EXE
-    return str(path) if path.is_file() else None
+    """The downloaded binary, if there is one: this version's, or else the newest that another MathShuttle
+    release installed (an update of MathShuttle keeps working with it until get-pandoc replaces it)."""
+    for folder in [_folder()] + [p for _, p in reversed(_downloaded())]:
+        if (folder / _EXE).is_file():
+            return str(folder / _EXE)
+    return None
 
 
 def _check_cancel(cancel):
@@ -279,12 +291,11 @@ def _remove_stale_parts(folder: Path) -> None:
             pass
 
 
-def _prune_older(folder: Path) -> None:
+def _prune_older() -> None:
     version = tuple(map(int, PANDOC_VERSION.split(".")))
-    for path in folder.parent.iterdir():
-        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", path.name) and tuple(map(int, path.name.split("."))) < version:
-            if not path.is_symlink() and path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
+    for older, path in _downloaded():
+        if older < version and not path.is_symlink() and path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def install(progress: Optional[_Progress] = None, cancel: Optional[threading.Event] = None,
@@ -316,7 +327,7 @@ def install(progress: Optional[_Progress] = None, cancel: Optional[threading.Eve
             for name, licence in staged.items():
                 _publish(licence, folder / name)
             _publish(binary, folder / _EXE)
-        _prune_older(folder)
+        _prune_older()
     except (zipfile.BadZipFile, tarfile.TarError, EOFError) as exc:
         raise FetchError("Could not read the pandoc archive. Download it again or install pandoc manually.") from exc
     except OSError as exc:

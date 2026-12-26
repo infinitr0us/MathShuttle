@@ -133,3 +133,19 @@ def test_compare_still_sees_an_edit_in_a_file_another_pandoc_made(tmp_path):
 def test_compare_trusts_the_record_of_the_same_pandoc(tmp_path):
     returned, paper = exported_by(tmp_path, ' pandoc="%s"' % engine.pandoc_number(), r"5\ \mu m")
     assert [r.status for r in compare(returned, paper).rows] == ["changed", "unchanged"]
+
+
+def test_compare_keeps_an_edit_that_equals_a_later_value_of_the_macro(tmp_path):
+    paper, made, returned = tmp_path / "paper.tex", tmp_path / "made.docx", tmp_path / "returned.docx"
+    paper.write_text("\\newcommand{\\samples}{10}First $n=\\samples$.\n\n\\renewcommand{\\samples}{20}Second $n=\\samples$.\n")
+    document_to_word(str(paper), str(made))
+    with zipfile.ZipFile(made) as old, zipfile.ZipFile(returned, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == "word/document.xml":
+                assert data.count(b">10</m:t>") == 1
+                data = data.replace(b">10</m:t>", b">20</m:t>")
+            elif name == "customXml/item1.xml":
+                data = re.sub(b' pandoc="[^"]*"', b"", data)
+            new.writestr(name, data)
+    assert [r.status for r in compare(returned, paper).rows] == ["changed", "unchanged"]

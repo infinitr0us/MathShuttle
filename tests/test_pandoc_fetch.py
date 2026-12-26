@@ -334,6 +334,17 @@ def test_cli_installs_local_release(server, data_folder, isolated_engine, monkey
     assert fetch.installed_pandoc() == str(data_folder / EXE)
 
 
+def test_an_older_download_is_used_until_it_is_replaced(server, data_folder, program):
+    for version in ("3.9", "3.14"):
+        (data_folder.parent / version).mkdir(parents=True)
+        (data_folder.parent / version / EXE).write_bytes(program)
+    (data_folder.parent / "3.14.1").mkdir()  # (an interrupted download)
+    assert fetch.installed_pandoc() == str(data_folder.parent / "3.14" / EXE)
+    fetch.install(**release(server, "release.zip", [(EXE, program)]))
+    assert fetch.installed_pandoc() == str(data_folder / EXE)
+    assert not (data_folder.parent / "3.14").exists()
+
+
 def test_cli_already_installed(isolated_engine, tmp_path, monkeypatch, capsys):
     external = tmp_path / EXE
     external.touch()

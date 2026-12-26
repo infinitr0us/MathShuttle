@@ -351,7 +351,8 @@ def _settle_versions(rows, paper, macros):
     for original in today:
         keys.setdefault(original.tex, set()).add(original.key)
     for row in changed:
-        if wordmarks.key(row.returned) in keys.get(row.original.tex, ()):
+        # (the same LaTeX can stand for different maths, after a \renewcommand: then the record decides)
+        if keys.get(row.original.tex) == {wordmarks.key(row.returned)}:
             row.status, row.note = "unchanged", ""
 
 

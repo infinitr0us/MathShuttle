@@ -7,7 +7,7 @@ their SHA-256 sums and what each release was tested with.
 
 ### Changed
 - Works with pandoc 3.15, which *Download pandoc* and `get-pandoc` now install (3.14 before). Older
-  versions keep working.
+  versions keep working, one that MathShuttle downloaded too; `mathshuttle get-pandoc --force` replaces it.
 
 ### Fixed
 - With pandoc 3.15, `\backslash` arrived in Office as the set-minus sign.
