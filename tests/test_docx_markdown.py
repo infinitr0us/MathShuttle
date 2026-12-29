@@ -336,6 +336,39 @@ def test_titles_in_content_controls_and_text_boxes(tmp_path):
 
 
 
+def test_a_line_of_a_formula_is_no_heading_or_list_on_github(tmp_path):
+    """GitHub reads the lines of a paragraph before its maths: `=` alone underlines a heading."""
+    source, docx = tmp_path / "paper.tex", tmp_path / "paper.docx"
+    source.write_text("""\\documentclass{article}\\begin{document}
+\\begin{equation}
+v
+=
+\\frac{a}{b}
+\\end{equation}
+\\[ c
+  + d % note
+% more
+- e
+\\]
+\\[ f
+> 0 \\]
+\\[ g
+-h
+    - i \\]
+In a line $j
+- k$ too.
+\\end{document}""", encoding="utf-8")
+    document_to_word(str(source), str(docx))
+    text, _ = docx_to_markdown(str(docx))
+    blocks = json.loads(_run(["-f", "gfm+tex_math_dollars", "-t", "json"], text.encode("utf-8"))[0])["blocks"]
+    assert {b["t"] for b in blocks} == {"Para"}
+    found = []
+    _collect_math(blocks, found)
+    assert [re.sub(r"\s+", " ", eq.tex).strip() for eq in found] == [
+        r"v = \frac{a}{b} \tag{1}", "c + d - e", "f > 0", "g -h - i", "j - k"]
+    assert "g\n-h\n    - i" in text  # as written where Markdown sees nothing in the line
+
+
 def test_merged_table_and_nested_table(tmp_path):
     html = (b'<table><thead><tr><th colspan="2">Summary</th></tr></thead>'
             b'<tbody><tr><td>Item</td><td><math><mi>y</mi></math></td></tr></tbody></table>')

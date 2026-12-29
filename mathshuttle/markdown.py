@@ -297,6 +297,20 @@ def _numbered(tex, numbers):
     return _tagged(tex, ", ".join(n for n in numbers if n))
 
 
+# A line of a formula that ends the paragraph in Markdown, and the formula with it: one that reads as a
+# heading's underline (= alone), a list ("+ b"), a quote ("> 0"), a heading or a rule. GitHub and most viewers
+# look for those before they look for maths.
+_BLOCK_LINE = re.compile(r"\n {0,3}(?=(?:=+|-+)[ \t]*(?:\n|$)|(?:[-+*]|#{1,6}|1[.)])(?:[ \t\n]|$)|>"
+                         r"|([*_-])[ \t]*(?:\1[ \t]*){2,}(?:\n|$))")
+
+
+def _one_paragraph(tex):
+    """The formula with such a line on the line before it (a comment there goes)."""
+    if not _BLOCK_LINE.search(tex):
+        return tex
+    return _BLOCK_LINE.sub(" ", re.sub(r"\n[ \t]*\n+", "\n", _without_comments(tex)))
+
+
 def _front_matter(meta):
     """Put the visible title, author lines and abstract back into the Markdown body."""
     def blocks(value, title=False):
@@ -460,7 +474,7 @@ def _fill(doc, formulas, by_number, referenced, warnings):
                 source = original.tex
             if source:
                 tex = _source_body(source)
-        body = _numbered(tex, f.numbers)
+        body = _one_paragraph(_numbered(tex, f.numbers))
         return {"t": "Math", "c": [{"t": "DisplayMath" if f.display else "InlineMath"}, body]}
 
     def walk(node):
