@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import unquote_to_bytes
 
-from . import compat, wordmath
+from . import compat, tables, wordmath
 from .pandoc_engine import (MC_NS, OMML_NS, WML_NS, ConversionError, Equation, _LATEX_DOCUMENT, _api,
                             _collect_math, _has_math_delimiters, _run, _without_tex_comments, markdown_blocks,
                             markdown_maths, read_omml, split_math_paragraph, strip_tex)
@@ -1257,6 +1257,7 @@ def _for_pandoc(text: str, folder: Optional[str]) -> Tuple[str, str]:
             out += [text[last:m.end(1)], "}"]
             last = m.end()
         text = "".join(out) + text[last:]
+    text = tables.rewrite_tables(text, whole)
 
     def define(commands) -> str:
         return "".join("\\newcommand{\\%s}%s{%s}" % (name, "[%d]" % count if count else "", body)
@@ -1297,14 +1298,19 @@ def without_reader_macros(text: str, folder: Optional[str]) -> str:
 
 
 def _with_inputs(path: str, text: str) -> str:
-    """A paper's text; with its \\input files put in if one of them has a float that only a change of the
-    text makes readable (:func:`_for_pandoc`)."""
+    """A paper's text; with its \\input files put in if one of them has a float or a table that only a
+    change of the text makes readable (:func:`_for_pandoc`)."""
     from .texsource import SourceTree
     tree = SourceTree(path)
     parts = [plain for part, plain in tree.mask.items() if part != tree.paper]
-    if any(_STARRED_FLOAT.search(plain) for plain in parts) and \
-            not any(re.search(r"\\begin\s*\{document\}|\\endinput(?![A-Za-z])", plain) for plain in parts):
+    if not parts or any(re.search(r"\\begin\s*\{document\}|\\endinput(?![A-Za-z])", plain) for plain in parts):
+        return text
+    if any(_STARRED_FLOAT.search(plain) for plain in parts):
         return tree.joined()
+    if any(tables._TABLE_BEGIN.search(plain) for plain in parts):
+        whole = _local_sources(path, text)
+        if any(tables.would_rewrite(tree.text[part], whole) for part in tree.text if part != tree.paper):
+            return tree.joined()
     return text
 
 
@@ -1352,13 +1358,13 @@ def _without_expl3(text: str) -> str:
 
 def _left_out(log: list, first: int) -> List[str]:
     """What pandoc says it skipped (its --log), from line `first` of the text on, if maths or a drawing is in
-    it: one note, or none.  Nothing from a style file."""
+    it: one note, or none.  Nothing from a style file, and no table already reported by :func:`_running_tables`."""
     seen, names = set(), {}
     for entry in log:
         source, line, content = entry.get("source") or "", entry.get("line") or 0, entry.get("contents") or ""
         place = (source, line, entry.get("column"), content)
         if entry.get("type") != "SkippedContent" or place in seen or source.lower().endswith((".sty", ".cls")) or \
-                (not source and line < first):
+                (not source and line < first) or tables._TABLE_BEGIN.match(content):
             continue
         seen.add(place)
         # (\settowidth and the settings of drawings print nothing)
@@ -1370,6 +1376,32 @@ def _left_out(log: list, first: int) -> List[str]:
         return []
     return ["Left out, as pandoc does not read them, with maths or a drawing in them: %s." % ", ".join(
         name + (" (%d)" % n if n > 1 else "") for name, n in sorted(names.items(), key=lambda item: -item[1])[:12])]
+
+
+def _running_tables(log: list, first: int) -> List[str]:
+    """Tables pandoc skipped (which come out as running text), counted once each; no array, no .sty/.cls."""
+    seen, items = set(), []
+    for entry in log:
+        if entry.get("type") != "SkippedContent":
+            continue
+        source, line, content = entry.get("source") or "", entry.get("line") or 0, entry.get("contents") or ""
+        if source.lower().endswith((".sty", ".cls")) or (not source and line < first):
+            continue
+        m = tables._TABLE_BEGIN.match(content)
+        if not m:
+            continue
+        env = m.group(1)
+        key = (source, line, env)
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append("%s, %s line %d" % (env, source, line) if source else "%s, line %d" % (env, line))
+    if not items:
+        return []
+    if len(items) == 1:
+        return ["1 table came out as running text, as pandoc does not read it: %s." % items[0]]
+    shown = "; ".join(items[:12]) + ("; ..." if len(items) > 12 else "")
+    return ["%d tables came out as running text, as pandoc does not read them: %s." % (len(items), shown)]
 
 
 _SKIPPED_MATHS = re.compile(r"(?<!\\)\$[^$]*[^$\s][^$]*\$|\\\(|\\\[|\\begin\s*\{(?:equation|align|gather|multline|eqnarray)")
@@ -1414,6 +1446,7 @@ def _read_latex_blocks(text: str, folder: Optional[str], notes: List[str], raw: 
         else:
             out, err, log = _run_logged(args, data, folder)
             notes.extend(_left_out(log, first))
+            notes.extend(_running_tables(log, first))
         document = json.loads(out)
         if meta is not None:
             meta.update(document.get("meta") or {})

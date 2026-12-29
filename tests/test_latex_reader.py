@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from mathshuttle import compare, markdown, wordmarks  # noqa: E402
-from mathshuttle.documents import _for_pandoc, _read_latex_blocks, _with_abstract, read_document  # noqa: E402
+from mathshuttle.documents import _for_pandoc, _read_latex_blocks, _with_abstract, _with_inputs, read_document  # noqa: E402
 from mathshuttle.wordexport import document_to_word  # noqa: E402
 
 BODY = "\\section{One}\nText $a=b$.\n"
@@ -283,4 +283,137 @@ def test_title_untouched_when_paper_defines_it_or_style_prints(tmp_path):
     out = _for_pandoc(alt, str(tmp_path))[1]
     assert "% \\title{Comment}" in out and "\\title{Verb}" in out
     assert "\\frontispiece{Real}" in out and "\\author{Real Name}" in out
+
+
+def _md_tables(md):
+    """Each Markdown pipe table as a list of data rows (excluding the --- separator)."""
+    tables, cur = [], []
+    for line in md.splitlines():
+        if line.startswith("|"):
+            cells = [c.strip() for c in line.split("|")[1:-1]]
+            if not all(set(c) <= {"-", ":"} for c in cells):
+                cur.append(cells)
+        elif cur:
+            tables.append(cur)
+            cur = []
+    if cur:
+        tables.append(cur)
+    return tables
+
+
+def test_custom_and_siunitx_table_columns_cell_by_cell(tmp_path):
+    preamble = (
+        "\\usepackage{siunitx,booktabs}\n"
+        "\\DeclareRobustCommand{\\B}{\\fontseries{b}\\selectfont}\n"
+        "\\newcolumntype{Y}{>{\\raggedright\\arraybackslash}X}\n"
+        "\\newcolumntype{C}[1]{>{\\centering\\arraybackslash\\hspace{2pt}\\color{blue}"
+        "\\columncolor[gray]{0.9}\\let\\newline\\\\\\hsize=0.5\\hsize\\RaggedRight}p{#1}}\n"
+        "\\newcolumntype{J}[1]{wl{\\dimexpr#1\\linewidth\\relax}}\n"
+        "\\newcolumntype{K}{>{\\bfseries\\raggedleft}C{1cm}}\n"
+        "\\newcolumntype{R}{>{\\itshape\\small}r}\n"
+    )
+    t1 = (
+        "\\begin{tabular}{\n"
+        "  J{.2} !{\\vrule} w{c}{1cm} W{r}{1cm}\n"
+        "  K R s S S[table-format=1.2] *{2}{S}\n"
+        "}\n"
+        "\\toprule\n"
+        "{Head} & {--} & C & K & R & U & \\multicolumn{1}{c}{A} & {B} & {D} & {E} \\\\\n"
+        "\\midrule\n"
+        "m1 & 1.2(3) & 1.5e-3 & bold & ital & m & 1.2 \\pm 0.1 & 1.2 \\times 3 & $1.2 \\pm 0.1$ & \\num{1.2e3} \\\\\n"
+        "\\addlinespace\n"
+        "1 & \\textbf{1.2} & 1.2\\tnote{a} & 1.2$^a$ & x & s"
+        " & \\B 1.2 & \\boldmath 1.2 & \\selectfont 1.2 & \\hskip 3pt 4.5 \\\\\n"
+        "\\bottomrule\n"
+        "\\end{tabular}\n"
+    )
+    t2 = "\\begin{tabularx}{\\linewidth}{@{}l Y@{}} Left & Right \\\\ \\end{tabularx}\n"
+    t3 = "\\begin{tabular*}{\\linewidth}[t]{l S} Row & 9.8 \\\\ \\end{tabular*}\n"
+    t4 = "\\begin{longtable}[c]{l S[table-format=2.1]} Long & 12.3 \\\\ \\end{longtable}\n"
+    tex = paper(t1 + t2 + t3 + t4 + BODY, preamble)
+    _, prepared = _for_pandoc(tex, str(tmp_path))
+    assert prepared.count("\n") == tex.count("\n")
+
+    md, notes, records = export(tmp_path, tex)
+    assert not any("came out as running text" in n for n in notes)
+    assert "$1.2 \\pm 0.1$" in md
+    assert any(r.tex == "$1.2 \\pm 0.1$" for r in records)
+
+    tables = _md_tables(md)
+    assert len(tables) == 4
+    r0, r1, r2 = tables[0]
+    assert r0 == ["Head", "\u2013", "C", "**K**", "*R*", "U", "A", "B", "D", "E"]
+    assert r1[:9] == ["m1", "1.2(3)", "1.5e-3", "**bold**", "*ital*", "m",
+                      "1.2 \u00b1 0.1", "1.2 \u00d7 3", "$1.2 \\pm 0.1$"]
+    assert "1.2" in r1[9] and "10" in r1[9]
+    assert r2[0] == "1"
+    assert r2[1] == "**1.2**"
+    assert r2[2].startswith("1.2")
+    assert r2[3] == "**1.2**$^a$" or r2[3] == "**1.2$^a$**"
+    assert r2[4] == "*x*" and r2[5] == "s"
+    assert r2[6:] == ["1.2", "1.2", "1.2", "4.5"]
+    assert tables[1] == [["Left", "Right"]]
+    assert tables[2] == [["Row", "9.8"]]
+    assert tables[3] == [["Long", "12.3"]]
+
+    # Paper's own \newcolumntype{S} wins over siunitx; without siunitx bare S is not rewritten.
+    own_s = paper("\\begin{tabular}{l S} A & 1.2 \\pm 0.1 \\\\ \\end{tabular}",
+                  "\\usepackage{siunitx}\n\\newcolumntype{S}{c}")
+    out_own = _for_pandoc(own_s, None)[1]
+    assert "\\begin{tabular}{l c}" in out_own and "\u00b1" not in out_own
+    no_si = paper("\\begin{tabular}{l S} A & 1 \\\\ \\end{tabular}")
+    assert _for_pandoc(no_si, None)[1] == no_si
+    cyc = paper("\\begin{tabular}{l Q} A & 1 \\\\ \\end{tabular}",
+                "\\newcolumntype{Q}{P}\n\\newcolumntype{P}{Q}")
+    assert _for_pandoc(cyc, None)[1] == cyc
+
+
+def test_unrewritable_tables_stay_unchanged_with_note(tmp_path):
+    bad_input = "\\begin{tabular*}{\\linewidth}{D{.}{.}{2}l}\n7.8 & $v$ \\\\\n\\end{tabular*}\n"
+    (tmp_path / "badtab.tex").write_text(bad_input, encoding="utf-8")
+    tex = paper(
+        "\\begin{tabular}{D{.}{.}{2}l}\n1.2 & $u$ \\\\\n\\end{tabular}\n"
+        "\\begin{tabular}{l M}\nA & 2 \\\\\n\\end{tabular}\n"
+        "$$\\begin{array}{D{.}{.}{2}} 1 \\end{array}$$\n"
+        "\\input{badtab}\n" + BODY,
+        "\\newcolumntype{M}{>{$}c<{$}}",
+    )
+    _, prepared = _for_pandoc(tex, str(tmp_path))
+    assert "\\begin{tabular}{D{.}{.}{2}l}" in prepared
+    assert "\\begin{tabular}{l M}" in prepared
+
+    _, notes, _ = export(tmp_path, tex)
+    running = [n for n in notes if "came out as running text" in n]
+    assert len(running) == 1
+    assert running[0].startswith("3 tables came out as running text, as pandoc does not read them:")
+    assert "tabular, line " in running[0]
+    assert "tabular*, badtab.tex line 1" in running[0]
+    assert "array" not in running[0]
+    assert not any(n.startswith("Left out") and "tabular" in n for n in notes)
+
+
+def test_table_in_input_file_and_ordinary_table_unchanged(tmp_path):
+    part = "\\begin{tabularx}{\\linewidth}{@{}l Y@{}}\nRow & $x + \\R$ \\\\\n\\end{tabularx}\n"
+    (tmp_path / "part.tex").write_text(part, encoding="utf-8")
+    tex = paper("\\input{part}\n" + BODY,
+                "\\newcommand{\\R}{\\mathbb{R}}\n\\newcolumntype{Y}{>{\\raggedright\\arraybackslash}X}")
+    md, notes, records = export(tmp_path, tex)
+    assert [["Row", "$x + \\R$"]] in _md_tables(md)
+    assert {r.file for r in records} == {"paper.tex", "part.tex"}
+    assert not any("came out as running text" in n for n in notes)
+
+    # Ordinary table in an \input file: _with_inputs must not join; _for_pandoc leaves text unchanged.
+    plain_part = "\\begin{tabular}{l>{\\centering\\arraybackslash}p{2cm}*{2}{c}}\nA & 1 & 2 & 3 \\\\\n\\end{tabular}\n"
+    (tmp_path / "plain.tex").write_text(plain_part, encoding="utf-8")
+    ordinary = paper(
+        plain_part + "\\input{plain}\n"
+        "% \\begin{tabular}{Y} A \\\\ \\end{tabular}\n"
+        "\\begin{verbatim}\n\\begin{tabular}{Y} A \\\\ \\end{tabular}\n\\end{verbatim}\n"
+        "$$\\begin{array}{Y} 1 \\end{array}$$\n" + BODY,
+        "\\newcolumntype{Y}{>{\\raggedright\\arraybackslash}X}",
+    )
+    src = tmp_path / "ordinary.tex"
+    src.write_text(ordinary, encoding="utf-8")
+    assert _with_inputs(str(src), ordinary) == ordinary
+    assert _for_pandoc(ordinary, str(tmp_path))[1] == ordinary
 

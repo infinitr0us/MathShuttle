@@ -8,6 +8,8 @@ their SHA-256 sums and what each release was tested with.
 ### Fixed
 - Papers whose style file redefines `\title` or `\name` (such as ICASSP's `spconf.sty`) no longer lose
   their title and author line in the Word file.
+- Tables with `siunitx` (`S`, `s`), `array` (`w`, `W`, `!{...}`) or `\newcolumntype` columns now export
+  as Word tables instead of running text, and any table pandoc still skips is named in a note.
 
 ## 0.10.2 (2026-12-29)
 
