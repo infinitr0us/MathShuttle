@@ -6,10 +6,11 @@ their SHA-256 sums and what each release was tested with.
 ## Unreleased
 
 ### Fixed
-- Papers whose style file redefines `\title` or `\name` (such as ICASSP's `spconf.sty`) no longer lose
-  their title and author line in the Word file.
-- Tables with `siunitx` (`S`, `s`), `array` (`w`, `W`, `!{...}`) or `\newcolumntype` columns now export
-  as Word tables instead of running text, and any table pandoc still skips is named in a note.
+- A paper whose style file has its own `\title` or `\name` (ICASSP's `spconf.sty`) keeps its title and authors
+  in the Word file.
+- Tables with columns of the paper's own (`\newcolumntype`), of siunitx (`S`) or with `w{c}{2cm}` and `!{...}`
+  come as Word tables; they came as running text. A note counts the tables that still do.
+- The columns of a `\cmidrule(lr){2-3}` or `\cline{2-3}` are no longer printed into the next cell ("2-3 Method").
 
 ## 0.10.2 (2026-12-29)
 

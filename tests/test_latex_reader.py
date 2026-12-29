@@ -433,3 +433,19 @@ def test_the_note_on_running_tables_is_the_word_export_s(tmp_path):
     (tmp_path / "paper.tex").write_text(paper("\\begin{tabular}{lQ} a & $b$ \\\\ \\end{tabular}"), encoding="utf-8")
     result = read_document(str(tmp_path / "paper.tex"))
     assert [f.source_tex for f in result.found] == ["b"] and not any("running text" in n for n in result.notes)
+
+
+def test_the_columns_of_a_rule_are_not_text(tmp_path):
+    table = ("\\begin{tabular}{lcc}\n\\toprule\n& \\multicolumn{2}{c}{Head} \\\\ \\cmidrule(l{2pt}r){2-3}\nMethod & $a$ & 1 \\\\\n"
+             "\\cmidrule[1pt](lr){1-1}\\cmidrule(l){2-3}\n2020 & $b$ & 2 \\\\ \\cline{2-3}3 & 4 & 5 \\\\ %s\\bottomrule\n"
+             "\\end{tabular}\n")
+    (tmp_path / "part.tex").write_text(table % "", encoding="utf-8")
+    tex = paper(table % "% \\cline{1-2}\n6 & $\\begin{array}{c} x\\\\ \\cline{1-1} y\\end{array}$ & 8 \\\\" + "\\input{part}\n" + BODY)
+    prepared = _for_pandoc(tex, str(tmp_path))[1]
+    assert prepared.count("\n") == tex.count("\n") and "\\cline{1-1} y" in prepared and "\\cmidrule" not in prepared
+    md, _, records = export(tmp_path, tex)
+    rows = [["", "Head"], ["Method", "$a$", "1"], ["2020", "$b$", "2"], ["3", "4", "5"]]
+    first, second = _md_tables(md)
+    assert [[c for c in r if c] for r in second] == [[c for c in r if c] for r in rows]
+    assert [[c for c in r if c] for r in first[:4]] == [[c for c in r if c] for r in rows] and first[4][0] == "6"
+    assert {r.file for r in records} == {"paper.tex", "part.tex"}

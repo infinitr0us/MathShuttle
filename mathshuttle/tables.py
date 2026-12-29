@@ -1,4 +1,4 @@
-"""Rewrite LaTeX table column specs pandoc cannot read into ones it can, and keep S-column cells intact.
+"""Rewrite LaTeX table column specs pandoc cannot read into ones it can, and keep the cells intact.
 
 Pandoc's tabular reader handles ``l c r p{} m{} b{} X``, ``*{n}{...}``, ``|``, ``@{...}``, ``>{...}``
 and ``<{...}``.  Anything else (``siunitx`` ``S`` / ``s``, ``\\newcolumntype`` letters, ``w`` / ``W``,
@@ -60,6 +60,8 @@ _IN_BODY = re.compile(
     r"|(?P<ensure>\\ensuremath(?![A-Za-z@])\s*(?=\{))"
     r"|\\(?P<command>[A-Za-z@]+)(?:\s*\[[^\[\]{}]*\])?|\\[\s\S]"
 )
+# What follows \cmidrule and \cline: [width](trim){2-3}, which pandoc prints into the next cell.
+_RANGE = re.compile(r"\s*(?:\[[^\[\]]*\]\s*)?(?:\([^()]*\)\s*)?\{[^{}]*\}")
 _NUMBER_FOLLOWS = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?!\d|" + _LENGTH_UNIT + r")")
 _MAX_DEPTH = 16
 
@@ -442,9 +444,10 @@ def _find_env_end(plain: str, pos: int, env: str) -> int:
     return -1
 
 
-def _body_edits(plain: str, start: int, end: int) -> List[Tuple[int, int, str]]:
-    """What keeps the cells of a table with S columns whole, outside maths and comments: the signs of a number as
-    characters, and {} after a command in front of a number, which pandoc drops with a command it does not know."""
+def _body_edits(plain: str, start: int, end: int, siunitx: bool) -> List[Tuple[int, int, str]]:
+    """What keeps the cells of a table as they are, outside maths and comments: \\hline for a rule under some of the
+    columns; with S columns also the signs of a number as characters, and {} after a command in front of a number,
+    which pandoc drops with a command it does not know."""
     edits: List[Tuple[int, int, str]] = []
     pos = start
     while pos < end:
@@ -454,6 +457,13 @@ def _body_edits(plain: str, start: int, end: int) -> List[Tuple[int, int, str]]:
         pos = m.end()
         if m["ensure"]:
             pos = max(pos, compat._group_end(plain, pos))
+        elif m["command"] in ("cmidrule", "cline"):
+            columns = _RANGE.match(plain, m.end("command"), end)
+            if columns:
+                pos = columns.end()
+                edits.append((m.start(), pos, "\\hline " + "\n" * plain.count("\n", m.start(), pos)))
+        elif not siunitx:
+            continue
         elif m["command"] in _SIGNS:
             edits.append((m.start(), m.start("command") + len(m["command"]), _SIGNS[m["command"]]))
         elif m["command"] and m["command"] not in _SKIP_BRACE_CMDS and _NUMBER_FOLLOWS.match(plain, m.end(), end):
@@ -462,7 +472,7 @@ def _body_edits(plain: str, start: int, end: int) -> List[Tuple[int, int, str]]:
 
 
 def rewrite_tables(text: str, whole: str) -> str:
-    """Rewrite unsupported table column specs (and S-column cell constructs) in `text` for pandoc."""
+    """The text with the column specs that pandoc does not read rewritten, and the cells it would spoil."""
     if not _TABLE_BEGIN.search(text):
         return text
     defs = _parse_newcolumntypes(whole)
@@ -478,11 +488,9 @@ def rewrite_tables(text: str, whole: str) -> str:
             continue
         spec = text[span[0] + 1:span[1] - 1]
         res = None if _is_pandoc_native(spec) else _rewrite_spec(spec, defs, has_siunitx)
-        if res is None:
-            continue
-        specs.append((span[0] + 1, span[1] - 1, res[0]))
-        if res[1]:
-            cells.update(_body_edits(plain, span[1], _find_env_end(plain, span[1], m.group(1))))
+        if res:
+            specs.append((span[0] + 1, span[1] - 1, res[0]))
+        cells.update(_body_edits(plain, span[1], _find_env_end(plain, span[1], m.group(1)), bool(res and res[1])))
     out: List[str] = []
     last = 0
     for a, b, replacement in sorted(specs + [e for e in cells if not any(a <= e[0] < b for a, b, _ in specs)]):
