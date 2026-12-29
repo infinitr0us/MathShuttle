@@ -9,6 +9,8 @@ their SHA-256 sums and what each release was tested with.
 - Blank and spacing-only equations (`$\!$`, `$\hspace{0pt}$`, `10$\,$GeV`, `$~$`, `$\quad$`) no longer abort
   Word export, are no longer marked as deleted by Compare, and come back cleanly in Markdown; a visible
   equation that cannot be read back at export is noted instead of aborting the export.
+- Word to Markdown no longer loses Title, Subtitle or Date paragraphs inside Word content controls or text
+  boxes (such as cover pages).
 
 ## 0.10.1 (2026-12-26)
 

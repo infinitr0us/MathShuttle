@@ -279,6 +279,63 @@ def test_title_on_two_paragraphs_keeps_both_lines(tmp_path):
     assert text.index("Show $x$.") < text.index("Appendix")
 
 
+def test_titles_in_content_controls_and_text_boxes(tmp_path):
+    base = tmp_path / "base.docx"
+    base.write_bytes(_run(["-f", "markdown", "-t", "docx", "-o", "-"], b"x\n")[0])
+
+    def make(name, body_xml):
+        out = tmp_path / (name + ".docx")
+        with zipfile.ZipFile(base) as src, zipfile.ZipFile(out, "w") as dst:
+            for item in src.infolist():
+                data = src.read(item)
+                if item.filename == "word/document.xml":
+                    xml = data.decode("utf-8")
+                    xml = xml[:xml.index("<w:body>")] + "<w:body>" + body_xml + "</w:body></w:document>"
+                    data = xml.encode("utf-8")
+                dst.writestr(item, data)
+        return docx_to_markdown(out)[0]
+
+    def p(text, style=None):
+        ppr = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
+        return f"<w:p>{ppr}<w:r><w:t>{text}</w:t></w:r></w:p>"
+
+    sdt = lambda inner: f"<w:sdt><w:sdtContent>{inner}</w:sdtContent></w:sdt>"
+    box = lambda inner: f"<w:p><w:r><w:drawing><w:txbxContent>{inner}</w:txbxContent></w:drawing></w:r></w:p>"
+
+    # sdt(Title) then Title, and the reverse: joined in document order
+    t1 = make("sdt_then_title", sdt(p("Cover title", "Title")) + p("Paper title", "Title"))
+    assert t1.count("Cover title") == 1 and t1.count("Paper title") == 1
+    assert t1.index("Cover title") < t1.index("Paper title") and t1.startswith("# ")
+
+    t2 = make("title_then_sdt", p("Paper title", "Title") + sdt(p("Cover title", "Title")))
+    assert t2.count("Paper title") == 1 and t2.count("Cover title") == 1
+    assert t2.index("Paper title") < t2.index("Cover title") and t2.startswith("# ")
+
+    # Three Title paragraphs in one sdt (with nesting), and two Subtitles with one in an sdt
+    t3 = make("three_and_sub",
+              sdt(p("Line A", "Title") + sdt(p("Line B", "Title")) + p("Line C", "Title"))
+              + p("Sub one", "Subtitle") + sdt(p("Sub two", "Subtitle")) + p("Body"))
+    assert [t3.count(s) for s in ("Line A", "Line B", "Line C", "Sub one", "Sub two")] == [1] * 5
+    assert t3.index("Line A") < t3.index("Line B") < t3.index("Line C") < t3.index("Sub one") < t3.index("Sub two")
+
+    # Title in a text box (inside an sdt) then Title, and reverse: both kept, never joined across the box
+    t4 = make("box_then_title", sdt(box(p("Box title", "Title"))) + p("Paper title", "Title"))
+    assert t4.count("Box title") == 1 and t4.count("Paper title") == 1
+    assert t4.index("Box title") < t4.index("Paper title")
+    assert "# Box title" in t4 and "\n\nPaper title" in t4
+
+    t5 = make("title_then_box", p("Paper title", "Title") + box(p("Box title", "Title")))
+    assert t5.count("Paper title") == 1 and t5.count("Box title") == 1
+    assert t5.index("Paper title") < t5.index("Box title")
+    assert "# Paper title" in t5 and "\n\nBox title" in t5
+
+    # Table cell Title stays untouched
+    t6 = make("table_title",
+              p("Main title", "Title") + "<w:tbl><w:tr><w:tc>" + p("Cell title", "Title") + "</w:tc></w:tr></w:tbl>")
+    assert "# Main title" in t6 and "Cell title" in t6
+
+
+
 def test_merged_table_and_nested_table(tmp_path):
     html = (b'<table><thead><tr><th colspan="2">Summary</th></tr></thead>'
             b'<tbody><tr><td>Item</td><td><math><mi>y</mi></math></td></tr></tbody></table>')

@@ -200,22 +200,42 @@ def _one_title(root, styles):
     if body is None:
         return
     seen, previous = set(), None
-    for el in list(body):
-        if el.tag in wordmath._MARKERS:
-            continue
-        style = el.find(W + "pPr/" + W + "pStyle") if el.tag == W + "p" else None
-        kind = styles.get(style.get(W + "val")) if style is not None else None
-        if kind and previous is not None and previous[1] == kind:
-            ET.SubElement(ET.SubElement(previous[0], W + "r"), W + "br")
-            previous[0].extend(c for c in el if c.tag != W + "pPr")
-            body.remove(el)
-            continue
-        if kind in seen:
-            el.find(W + "pPr").remove(style)
-            kind = None
-        elif kind:
-            seen.add(kind)
-        previous = (el, kind) if kind else None
+
+    def walk(container, box=None):
+        nonlocal previous
+        for el in list(container):
+            if el.tag in wordmath._MARKERS:
+                continue
+            if el.tag == W + "sdt":
+                content = el.find(W + "sdtContent")
+                if content is not None:
+                    walk(content, box)
+                continue
+            if el.tag != W + "p":
+                previous = None
+                continue
+            boxes = el.findall(".//" + W + "txbxContent")
+            style = el.find(W + "pPr/" + W + "pStyle")
+            kind = styles.get(style.get(W + "val")) if style is not None else None
+            if kind and previous is not None and previous[1] == kind and previous[2] is box:
+                ET.SubElement(ET.SubElement(previous[0], W + "r"), W + "br")
+                previous[0].extend(c for c in el if c.tag != W + "pPr")
+                container.remove(el)
+            else:
+                if kind in seen:
+                    el.find(W + "pPr").remove(style)
+                    kind = None
+                elif kind:
+                    seen.add(kind)
+                previous = (el, kind, box) if kind else None
+            if boxes:
+                inner = {id(e) for b in boxes for e in b.iter() if e is not b}
+                for b in boxes:
+                    if id(b) not in inner:
+                        walk(b, b)
+                previous = None
+
+    walk(body)
 
 
 def _source_body(tex):
