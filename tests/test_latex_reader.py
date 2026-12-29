@@ -104,6 +104,26 @@ def test_a_condition_keeps_its_not(tmp_path, condition, shown):
     assert "**while** %s **do**" % shown in text and "**until** %s\n" % shown in text
 
 
+@pytest.mark.parametrize("line,shown", [
+    ("\\STATE $b \\gets \\NOT b$", "b \\gets \\NOT b"),
+    ("\\STATE \\(f \\gets \\TRUE\\)", "f \\gets \\TRUE"),
+    ("\\IF{$\\NOT b$}\n\\STATE $s$\n\\ENDIF", "\\NOT b"),
+    ("\\FOR{$i = 1 \\TO n$} % cost: $5\n\\STATE $s$ \\AND $t$\n\\ENDFOR", "i = 1 \\TO n"),
+])
+def test_the_words_in_a_formula_come_back_in_markdown(tmp_path, line, shown):
+    text, notes, records = export(tmp_path, paper("\\begin{algorithmic}\n%s\n\\end{algorithmic}" % line,
+                                                  "\\usepackage{algorithmic}"))
+    assert "$%s$" % shown in text and not notes
+    word = shown.split("\\")[-1].split()[0].lower()
+    assert "\\mathbf{%s}" % word in records[0].key  # (what the equation in Word says)
+
+
+def test_the_arguments_of_a_call_are_found_in_the_paper():
+    raw, _ = wordmarks.raw_equations(
+        "\\begin{algorithmic}\\State \\Call{Solve}{$x$, $n$} and $y \\gets \\Call{f}{x}$\\end{algorithmic}", "latex")
+    assert [eq.tex for eq in raw] == ["x", "n", "y \\gets \\Call{f}{x}"]
+
+
 def test_the_words_of_an_algorithm_are_the_paper_s_and_only_there(tmp_path):
     text, notes, _ = export(tmp_path, paper(
         "\\maketitle\nOutside $u$ \\AND $v$.\n\\begin{algorithmic}\n\\ForAll{$i$}\n\\IfThenElse{$c$}{$d$}{$e$}\n"

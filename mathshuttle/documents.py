@@ -1107,6 +1107,12 @@ _ALGORITHM_LINES = (
     ("INPUTS", 0, r"\par<inputs>"), ("OUTPUTS", 0, r"\par<outputs>"), ("Comment COMMENT", 1, " \u25b7 #1"),
     *((word.upper(), 0, "<%s>" % word) for word in ("and", "or", "xor", "not", "to", "true", "false")),
 )
+# Those that a formula can have in it ($b \gets \NOT b$); and a formula, or an escaped character or a comment.
+_IN_FORMULAS = {"AND", "OR", "XOR", "NOT", "TO", "TRUE", "FALSE", "Return", "Call"}
+_FORMULA = (r"\\[^()\[\]a-zA-Z]|%[^\n]*|\$\$[\s\S]*?\$\$|\$(?:\\[\s\S]|[^$\\\n]|\n(?!\s*\n))*\$"
+            r"|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]"
+            r"|\\begin\s*\{(?P<env>(?:equation|align|gather|multline|eqnarray|displaymath|math)\*?)\}[\s\S]*?"
+            r"\\end\s*\{(?P=env)\}")
 # (a copy of them next to the paper, as ICML's template has it, defines nothing of the paper's own)
 _ALGORITHM_PACKAGES = {"algorithm", "algorithmic", "algorithmicx", "algpseudocode", "algpseudocodex",
                        "algcompatible", "algorithm2e"}
@@ -1161,11 +1167,14 @@ def _for_pandoc(text: str, folder: Optional[str]) -> Tuple[str, str]:
 
 def without_reader_macros(text: str, folder: Optional[str]) -> str:
     """The text for a reading that applies no macros: the commands that :func:`_for_pandoc` defines are taken
-    out here and their arguments stay, with their maths (`\\If{$x>0$}` is `{$x>0$}`)."""
+    out here and their arguments stay, with their maths (`\\If{$x>0$}` is `{$x>0$}`); a word in a formula stays."""
     definitions, text = _for_pandoc(text, folder)
-    names = re.findall(r"\\newcommand\{\\(?!alg|Call\})([A-Za-z]+)\}", definitions)  # (a \\Call can be in a formula)
+    names = set(re.findall(r"\\newcommand\{\\(?!alg)([A-Za-z]+)\}", definitions))
     if names:
-        text = re.sub(r"\\(?:%s)(?![A-Za-z])" % "|".join(names), " ", text)
+        command = r"\\(?:%s)(?![A-Za-z])"
+        in_formula = re.compile(command % "|".join(names - _IN_FORMULAS))
+        text = re.sub("(?P<formula>%s)|%s" % (_FORMULA, command % "|".join(names)),
+                      lambda m: in_formula.sub(" ", m[0]) if m["formula"] else " ", text)
     for name in set(re.findall(r"\\newenvironment\{([a-z]+)\}", definitions)) - {"algorithmic"}:
         arguments = r"\s*(?:\[[^\]]*\]\s*)?\{[^{}]*\}" * 2 if name.startswith("wrap") else ""
         text = re.sub(r"\\begin\s*\{%s\}%s|\\(end)\s*\{%s\}" % (name, arguments, name),
