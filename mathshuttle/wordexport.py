@@ -150,7 +150,7 @@ def document_to_word(source: str, path: str, macros: Optional[compat.Macros] = N
     else:
         # (as pandoc reads it: with raw_tex, pandoc would no longer follow \input; a command it does not
         # know is left out, as pandoc's own conversions do)
-        blocks, err, preamble = documents._read_latex_blocks(text, folder, notes, meta=meta)
+        blocks, err, preamble = documents._read_latex_blocks(text, folder, notes, meta=meta, left_out=True)
         sources = documents._local_sources(source, text)
         definitions = compat.pandoc_leftovers(sources)
         if preamble is not None:

@@ -994,6 +994,8 @@ def _local_sources(path: str, text: str) -> str:
             inserted = []
             for name in m.group(2).split(","):
                 name = name.strip()
+                if package and name in _ALGORITHM_PACKAGES:
+                    continue
                 for candidate in ([name + ".sty"] if package else [name, name + ".tex"]) if name else []:
                     full = os.path.normcase(os.path.abspath(os.path.join(folder, candidate)))
                     if not os.path.isfile(full):
@@ -1084,35 +1086,183 @@ def _aux_labels(path: str) -> Dict[str, str]:
     return labels
 
 
+# What pandoc's LaTeX reader does not know it drops, without a word and with all it says: the condition of an
+# \If{$x>0$}, the caption of an algorithm.  So the lines of an algorithm (algpseudocode, algorithmic) go to it
+# as definitions: names, number of arguments, and what LaTeX prints, each on a line of its own.
+_ALGORITHM_LINES = (
+    ("algorithmicrequire", 0, r"\textbf{Require:}"), ("algorithmicensure", 0, r"\textbf{Ensure:}"),
+    ("Require REQUIRE", 0, r"\par\algorithmicrequire{} "), ("Ensure ENSURE", 0, r"\par\algorithmicensure{} "),
+    ("State STATE Statex", 0, r"\par{}"),
+    ("If IF", 1, r"\par\textbf{if} #1 \textbf{then} "), ("ElsIf ELSIF", 1, r"\par\textbf{else if} #1 \textbf{then} "),
+    ("Else ELSE", 0, r"\par\textbf{else} "), ("EndIf ENDIF", 0, r"\par\textbf{end if} "),
+    ("For FOR", 1, r"\par\textbf{for} #1 \textbf{do} "), ("ForAll FORALL", 1, r"\par\textbf{for all} #1 \textbf{do} "),
+    ("EndFor ENDFOR", 0, r"\par\textbf{end for} "),
+    ("While WHILE", 1, r"\par\textbf{while} #1 \textbf{do} "), ("EndWhile ENDWHILE", 0, r"\par\textbf{end while} "),
+    ("Repeat REPEAT", 0, r"\par\textbf{repeat} "), ("Until UNTIL", 1, r"\par\textbf{until} #1 "),
+    ("Loop LOOP", 0, r"\par\textbf{loop} "), ("EndLoop ENDLOOP", 0, r"\par\textbf{end loop} "),
+    ("Procedure", 2, r"\par\textbf{procedure} #1(#2) "), ("EndProcedure", 0, r"\par\textbf{end procedure} "),
+    ("Function", 2, r"\par\textbf{function} #1(#2) "), ("EndFunction", 0, r"\par\textbf{end function} "),
+    ("Call", 2, "#1(#2)"), ("Return", 0, r"\textbf{return} "), ("RETURN", 0, r"\par\textbf{return} "),
+    ("Comment COMMENT", 1, " \u25b7 #1"),
+    ("algnewcommand", 0, r"\newcommand"), ("algrenewcommand", 0, r"\renewcommand"),
+)
+# (a copy of them next to the paper, as ICML's template has it, defines nothing of the paper's own)
+_ALGORITHM_PACKAGES = {"algorithm", "algorithmic", "algorithmicx", "algpseudocode", "algpseudocodex",
+                       "algcompatible", "algorithm2e"}
+_OWN_NAMES = re.compile(r"\\(?:(?:re|provide)?(?:new)?command|DeclareRobustCommand|DeclareMathOperator|[gex]?def|let"
+                        r"|(?:New|Renew|Provide|Declare)DocumentCommand)(?![A-Za-z])\s*\*?\s*\{?\s*\\([A-Za-z@]+)"
+                        r"|\\(?:[a-z]*theorem|newsiamthm|(?:re)?newenvironment"
+                        r"|(?:New|Renew|Provide|Declare)DocumentEnvironment)(?![A-Za-z])"
+                        r"\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}")
+
+
+def _algorithm_definitions(text: str, folder: Optional[str]) -> str:
+    """Definitions for pandoc of the algorithm commands a paper uses, on one line (so that pandoc's messages
+    name the paper's own lines); none of a name that the paper defines itself."""
+    if folder is not None:  # with the files it reads ("<paper>": a path that none of them can have)
+        text = _local_sources(os.path.join(folder, "<paper>"), text)
+    if not re.search(r"\\begin\s*\{algorithm(?:ic|\*)?\}", text):
+        return ""
+    own = {name for m in _OWN_NAMES.finditer(text) for name in m.groups() if name}
+    out = []
+    if re.search(r"\\begin\s*\{algorithmic\}", text):
+        for names, count, body in _ALGORITHM_LINES:
+            out += ["\\newcommand{\\%s}%s{%s}" % (name, "[%d]" % count if count else "", body)
+                    for name in names.split() if name not in own]
+    for name in ("algorithm", "algorithm*"):  # pandoc knows a \caption in a figure or a table only
+        if name not in own:
+            out.append(r"\newenvironment{%s}[1][]{\renewcommand{\caption}[2][]{\par\textbf{Algorithm:} ##2 }}{}" % name)
+    return "".join(out)
+
+
+def without_reader_macros(text: str, folder: Optional[str]) -> str:
+    """The text for a reading that applies no macros: what :func:`_read_latex_blocks` defines for pandoc is
+    taken out here and its arguments stay, with their maths (`\\If{$x>0$}` is `{$x>0$}`)."""
+    text = _with_abstract(text)
+    names = re.findall(r"\\newcommand\{\\([A-Za-z]+)\}\[1\]", _algorithm_definitions(text, folder))
+    if names:
+        text = re.sub(r"\\(?:%s)(?=\s*\{)" % "|".join(names), "", text)
+        text = re.sub(r"(\\(?:begin|end)\s*\{)algorithm\*?\}", r"\1figure}", text)
+    return text
+
+
+def _with_abstract(text: str) -> str:
+    """\\abstract{...}, as many journal classes have it (JHEP, A&A, Springer) and pandoc drops it, as the
+    abstract environment, which pandoc reads; one in the preamble moves to right after \\begin{document}."""
+    plain = compat.without_verbatim(text)
+    if any(not compat._in_comment(plain, m.start()) for m in re.finditer(r"\\begin\s*\{abstract\}", plain)):
+        return text
+    for m in re.finditer(r"\\abstract\s*(?=\{)", plain):
+        if compat._in_comment(plain, m.start()) or \
+                re.search(r"\\(?:[gex]?def|let|(?:re|provide)?(?:new)?command\*?)\s*$", plain[:m.start()]):
+            continue
+        # A&A has five parts, {context}{aims}{methods}{results}{conclusions}, some of them empty
+        parts, end = [], m.end()
+        for _ in range(5 if re.search(r"\\documentclass\s*(?:\[[^\]]*\]\s*)?\{aa\}", plain) else 1):
+            start = re.compile(r"(?:\s|%[^\n]*\n)*").match(plain, end).end()
+            stop = compat._group_end(plain, start) if plain.startswith("{", start) else -1
+            if stop < 0:
+                break
+            parts.append(text[start + 1:stop - 1])
+            end = stop
+        if not parts:
+            continue
+        found = "\\begin{abstract}" + "\n\n".join(p for p in parts if p.strip()) + "\n\\end{abstract}"
+        begin = _document_bounds(text)[0]
+        if begin is None or m.start() > begin:
+            return text[:m.start()] + found + text[end:]
+        return text[:m.start()] + text[end:begin] + found + text[begin:]
+    return text
+
+
+def _without_expl3(text: str) -> str:
+    """The body without LaTeX3 code, which prints nothing there and stops pandoc."""
+    begin = _document_bounds(text)[0] or 0 if "\\ExplSyntaxOn" in text else len(text)
+    return text[:begin] + re.sub(r"\\ExplSyntaxOn(?![A-Za-z])[\s\S]*?\\ExplSyntaxOff(?![A-Za-z])",
+                                 lambda m: re.sub(r"[^\n]", " ", m.group()), text[begin:])
+
+
+def _left_out(log: list, first: int) -> List[str]:
+    """What pandoc says it skipped (its --log), from line `first` of the text on, if maths or a drawing is in
+    it: one note, or none.  Nothing from a style file."""
+    seen, names = set(), {}
+    for entry in log:
+        source, line, content = entry.get("source") or "", entry.get("line") or 0, entry.get("contents") or ""
+        place = (source, line, entry.get("column"), content)
+        if entry.get("type") != "SkippedContent" or place in seen or source.lower().endswith((".sty", ".cls")) or \
+                (not source and line < first):
+            continue
+        seen.add(place)
+        # (\settowidth and the settings of drawings print nothing)
+        name = re.match(r"\\begin\s*\{([^{}]*)\}|(\\(?!setto|pgf|tikzset)(?:[A-Za-z@]+|.))", content)
+        if name and (re.search(r"tikz|picture$|^forest$", name.group(1) or "") or _SKIPPED_MATHS.search(content)):
+            shown = name.group(1) or name.group(2)
+            names[shown] = names.get(shown, 0) + 1
+    if not names:
+        return []
+    return ["Left out, as pandoc does not read them, with maths or a drawing in them: %s." % ", ".join(
+        name + (" (%d)" % n if n > 1 else "") for name, n in sorted(names.items(), key=lambda item: -item[1])[:12])]
+
+
+_SKIPPED_MATHS = re.compile(r"(?<!\\)\$[^$]*[^$\s][^$]*\$|\\\(|\\\[|\\begin\s*\{(?:equation|align|gather|multline|eqnarray)")
+
+
+def _run_logged(args: List[str], data: bytes, folder: Optional[str]) -> Tuple[bytes, str, list]:
+    """:func:`_run`, and pandoc's own log of what it did (its --log file)."""
+    handle, path = tempfile.mkstemp(suffix=".json")
+    os.close(handle)
+    try:
+        out, err = _run(args + ["--log=" + path], data, cwd=folder)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return out, err, json.load(f)
+        except (OSError, ValueError):
+            return out, err, []
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def _read_latex_blocks(text: str, folder: Optional[str], notes: List[str], raw: bool = False,
-                       meta: Optional[dict] = None) -> Tuple[list, str, Optional[str]]:
+                       meta: Optional[dict] = None, left_out: bool = False) -> Tuple[list, str, Optional[str]]:
     """pandoc's reading of a .tex file; if pandoc cannot read the file (a style file it trips over:
     "unexpected \\@ ... \\maketitle"), the body alone, whose macros then come from the preamble.
     Returns the blocks, pandoc's warnings, and the preamble when the body was read alone.  `raw`: keep
     what the reader does not know as raw TeX (it drops it otherwise, without a word).  `meta`, if given,
-    gets pandoc's metadata (title, authors, date, abstract). An embedded source has no folder from
-    which to read other files."""
+    gets pandoc's metadata (title, authors, date, abstract).  `left_out`: a note in `notes` on what it
+    dropped with maths in it.  An embedded source has no folder from which to read other files."""
     fmt = "latex+raw_tex" if raw else "latex"
     flags = ["--sandbox"] if folder is None else []
     args = ["-f", fmt, "-t", "json"] + flags
-    try:
-        out, err = _run(args, text.encode("utf-8"), cwd=folder)
+    text = _without_expl3(_with_abstract(text))
+    helpers = _algorithm_definitions(text, folder)
+    begin, end = _document_bounds(text)
+
+    def read(source: str, first: int) -> Tuple[dict, str]:
+        data = (helpers + source).encode("utf-8")
+        if not left_out:
+            out, err = _run(args, data, cwd=folder)
+        else:
+            out, err, log = _run_logged(args, data, folder)
+            notes.extend(_left_out(log, first))
         document = json.loads(out)
         if meta is not None:
             meta.update(document.get("meta") or {})
+        return document, err
+    try:
+        document, err = read(text, text.count("\n", 0, begin or 0) + 1)
         return document["blocks"], err, None
     except ConversionError as e:
-        begin, end = _document_bounds(text)
         if begin is None:
             raise
-        body = text[begin:end if end is not None else len(text)]
-        out, err = _run(args, body.encode("utf-8"), cwd=folder)
-        reason = next((line.strip() for line in str(e).splitlines() if line.strip() and "WARNING" not in line), "")
+        document, err = read(text[begin:end if end is not None else len(text)], 1)
+        reason = next((line.strip() for line in str(e).splitlines() if line.strip() and "WARNING" not in line
+                       and not line.startswith("pandoc failed (exit")), str(e))
         notes.append("pandoc could not read the preamble (%s): the body was read alone, with the preamble's "
                      "definitions." % _shorten(reason, 120))
-        document = json.loads(out)
         if meta is not None:
-            meta.update(document.get("meta") or {})
             front = _front_matter(text[:begin])
             if front:  # the title, authors and date of the preamble pandoc could not read, read alone
                 try:
@@ -1165,7 +1315,7 @@ def read_text_document(path: str, fmt: str, expand_macros: bool = False) -> Docu
         read_text = text
         if expand_macros and "\\DeclareMathOperator" in text:
             read_text, _ = compat.before_equations(text, defer=False)
-        blocks, err, preamble = _read_latex_blocks(read_text, folder, result.notes)
+        blocks, err, preamble = _read_latex_blocks(read_text, folder, result.notes, left_out=True)
         # what pandoc did not apply (\DeclarePairedDelimiter...); with the body read alone, also the whole
         # preamble's definitions, which pandoc did not see
         result.definitions = compat.pandoc_leftovers(_local_sources(path, text))

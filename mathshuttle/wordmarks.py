@@ -68,6 +68,7 @@ def raw_equations(text, fmt, folder=None):
             meta = {}
             blocks, _ = markdown_blocks(text, fmt + "-latex_macros", folder, meta=meta, sandbox=not folder)
         else:
+            text = documents.without_reader_macros(text, folder)
             args = ["-f", fmt + "-latex_macros", "-t", "json"]
             data = json.loads(_run(args if folder else args + ["--sandbox"], text.encode("utf-8"), cwd=folder)[0])
             meta, blocks = data["meta"], data["blocks"]
@@ -306,7 +307,10 @@ def sources(path, prep, passage="", fmt="latex"):
                 for i, eq in enumerate(unexpanded(prep.maths, passage, fmt))]
     tree = SourceTree(path)
     fmt = "markdown" if tree.paper.suffix.lower() == ".md" else "latex"
-    raw, sections = raw_equations(tree.text[tree.paper], fmt, str(tree.folder))
+    text = tree.text[tree.paper]
+    if fmt == "latex":  # with the files it reads, as _trace_sources
+        text = "".join(tree.text[part][start:end] + "\n" for part, start, end in tree.segments)
+    raw, sections = raw_equations(text, fmt, str(tree.folder))
     if not raw and prep.maths:
         for f in documents.read_document(path, expand_macros=True).found:
             raw.append(f.equation)

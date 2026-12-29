@@ -13,6 +13,13 @@ their SHA-256 sums and what each release was tested with.
   boxes (such as cover pages).
 - Raw LaTeX environments (`align`, `equation`, `gather`, ...) in Markdown files and passages now keep the
   author's macro spelling on export to Word and back to Markdown.
+- A paper whose abstract is written as `\abstract{...}` (JHEP, Astronomy & Astrophysics and Springer classes)
+  lost it in the Word file.
+- Algorithms (`algpseudocode`, `algorithmic`) lost their caption and the conditions of `\If`, `\For` and
+  `\While`. Each statement now has a line of its own, with the keywords LaTeX prints.
+- Word export no longer stops at LaTeX3 code (`\ExplSyntaxOn`) in the text of a paper.
+- A note now names the commands pandoc leaves out with maths or a drawing in them (`\tablefoot`,
+  `tikzpicture`). Before, their contents went missing without a word.
 
 ## 0.10.1 (2026-12-26)
 

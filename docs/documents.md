@@ -54,8 +54,9 @@ Without LaTeX, or with `--no-pictures` on the command line, the equation stays L
 by the reason. The rest is pandoc's reading of the
 paper: figures (found as LaTeX finds them, also in `\graphicspath` folders; Word takes no PDF or EPS
 figure, so one goes in only when a PNG or JPEG of the same name is beside it, and the others are
-named), tables and sections as pandoc converts them, and a command pandoc does not know is left out,
-as in pandoc's own conversions (`\pageref` and `\nameref` among them).
+named), tables and sections as pandoc converts them, and algorithms (`algpseudocode`, `algorithmic`) with
+a line for each statement. A command pandoc does not know is left out, as in pandoc's own conversions
+(`\pageref` and `\nameref` among them); a note names those with maths or a drawing in them.
 
 ## A Word file as Markdown
 
