@@ -38,6 +38,16 @@ _HSIZE_EXPR = re.compile(
     r"|\\(?:hsize|linewidth|textwidth|columnwidth|tabcolsep)(?![A-Za-z@]))"
     r"|\\(?:hsize|linewidth|textwidth|columnwidth|tabcolsep)(?![A-Za-z@]))\s*)+"
 )
+# What may stand in @{...} and !{...} of a rewritten spec: space and rules.  pandoc drops the group, so with anything
+# else in it ($\pm$, a decimal point, an unknown command) two halves of one number would stand there unexplained.
+_BETWEEN = re.compile(
+    r"%[^\n]*|[~|]|\\[,;:!>/ ]"
+    r"|\\(?:hspace|extracolsep|color|h?phantom)(?![A-Za-z@])\*?\s*(?:\[[^\[\]]*\]\s*)?(?:\{(?:[^{}]|\{[^{}]*\})*\}|\\[A-Za-z@]+)"
+    r"|\\(?:hskip|kern|hfill?|hss|vrule|vline|quad|qquad|enspace|enskip|thinspace|tabcolsep|arrayrulewidth|linewidth"
+    r"|textwidth|columnwidth|fill|strut|relax|ignorespaces|unskip)(?![A-Za-z@])"
+    r"|(?:width|height|depth|plus|minus)(?![A-Za-z])"
+    r"|[+-]?\s*(?:\d+\.?\d*|\.\d+)\s*(?:" + _LENGTH_UNIT + r"|(?=\\(?:tabcolsep|arrayrulewidth|linewidth|textwidth|columnwidth)))"
+)
 _SETLENGTH_TARGETS = frozenset("\\" + n for n in (
     "hsize linewidth textwidth columnwidth parskip parindent tabcolsep baselineskip leftskip rightskip"
 ).split())
@@ -311,7 +321,7 @@ def _rewrite_spec(spec: str, defs: Dict[str, Tuple[int, Optional[str], str]],
                 if s[pos:pos + 1] != "{":
                     return None
                 end = compat._group_end(s, pos)
-                if end < 0:
+                if end < 0 or (ch == "@" and _BETWEEN.sub("", s[pos:end]).strip("{} \t\n")):
                     return None
                 if depth == 0:
                     out.append("\n" * s[i + 1:pos].count("\n"))
@@ -325,7 +335,7 @@ def _rewrite_spec(spec: str, defs: Dict[str, Tuple[int, Optional[str], str]],
                 if s[pos:pos + 1] != "{":
                     return None
                 end = compat._group_end(s, pos)
-                if end < 0:
+                if end < 0 or _BETWEEN.sub("", s[pos:end]).strip("{} \t\n"):
                     return None
                 if depth == 0:
                     out.append("\n" * s[i:end].count("\n"))
@@ -452,7 +462,7 @@ def _body_edits(plain: str, start: int, end: int, siunitx: bool, own: Set[str]) 
     """What keeps the cells of a table as they are, outside maths and comments: \\hline for a rule under some of the
     columns, \\parbox for a cell of two lines (unless the paper has such a command of its `own`); with S columns
     also the signs of a number as characters, and {} after a command in front of a number, which pandoc drops with
-    a command it does not know."""
+    a command it does not know (in every table after \\addlinespace, where a row can start with a number)."""
     edits: List[Tuple[int, int, str]] = []
     pos = start
     while pos < end:
@@ -471,7 +481,7 @@ def _body_edits(plain: str, start: int, end: int, siunitx: bool, own: Set[str]) 
             options = _TWO_LINES_OPTIONS.match(plain, m.end("command"), end)
             if options:
                 edits.append((m.start(), options.end(), "\\parbox{1cm}" + "\n" * options.group().count("\n")))
-        elif not siunitx:
+        elif not siunitx and m["command"] != "addlinespace":
             continue
         elif m["command"] in _SIGNS:
             edits.append((m.start(), m.start("command") + len(m["command"]), _SIGNS[m["command"]]))

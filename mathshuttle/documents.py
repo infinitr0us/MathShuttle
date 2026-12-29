@@ -1408,8 +1408,9 @@ def _running_tables(log: list, first: int, text: str) -> List[str]:
     count, unnamed = len(places), names.pop("", 0)
     shown = [name + (" (%d)" % n if n > 1 else "") for name, n in list(names.items())[:12]]
     shown += ["..."] * (len(names) > 12) + ["%d without a \\label" % unnamed] * bool(unnamed)
-    return ["%d %s came as running text, as pandoc does not read %s: %s." % (
-        count, "table" if count == 1 else "tables", "it" if count == 1 else "them", ", ".join(shown))]
+    return ["%d %s came as running text, as pandoc does not read %s%s." % (
+        count, "table" if count == 1 else "tables", "it" if count == 1 else "them",
+        ": " + ", ".join(shown) if names else "")]
 
 
 _SKIPPED_MATHS = re.compile(r"(?<!\\)\$[^$]*[^$\s][^$]*\$|\\\(|\\\[|\\begin\s*\{(?:equation|align|gather|multline|eqnarray)")

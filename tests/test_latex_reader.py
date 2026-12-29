@@ -436,17 +436,17 @@ def test_the_note_on_running_tables_is_the_word_export_s(tmp_path):
 
 def test_the_columns_of_a_rule_are_not_text(tmp_path):
     table = ("\\begin{tabular}{lcc}\n\\toprule\n& \\multicolumn{2}{c}{Head} \\\\ \\cmidrule(l{2pt}r){2-3}\nMethod & $a$ & 1 \\\\\n"
-             "\\cmidrule[1pt](lr){1-1}\\cmidrule(l){2-3}\n2020 & $b$ & 2 \\\\ \\cline{2-3}3 & 4 & 5 \\\\ %s\\bottomrule\n"
+             "\\cmidrule[1pt](lr){1-1}\\cmidrule(l){2-3}\n2020 & $b$ & 2 \\\\ \\cline{2-3}3 & 4 & 5 \\\\ \\addlinespace\n7 & 7 & 7 \\\\ %s\\bottomrule\n"
              "\\end{tabular}\n")
     (tmp_path / "part.tex").write_text(table % "", encoding="utf-8")
     tex = paper(table % "% \\cline{1-2}\n6 & $\\begin{array}{c} x\\\\ \\cline{1-1} y\\end{array}$ & 8 \\\\" + "\\input{part}\n" + BODY)
     prepared = _for_pandoc(tex, str(tmp_path))[1]
     assert prepared.count("\n") == tex.count("\n") and "\\cline{1-1} y" in prepared and "\\cmidrule" not in prepared
     md, _, records = export(tmp_path, tex)
-    rows = [["", "Head"], ["Method", "$a$", "1"], ["2020", "$b$", "2"], ["3", "4", "5"]]
+    rows = [["", "Head"], ["Method", "$a$", "1"], ["2020", "$b$", "2"], ["3", "4", "5"], ["7", "7", "7"]]
     first, second = _md_tables(md)
     assert [[c for c in r if c] for r in second] == [[c for c in r if c] for r in rows]
-    assert [[c for c in r if c] for r in first[:4]] == [[c for c in r if c] for r in rows] and first[4][0] == "6"
+    assert [[c for c in r if c] for r in first[:5]] == [[c for c in r if c] for r in rows] and first[5][0] == "6"
     assert {r.file for r in records} == {"paper.tex", "part.tex"}
 
 
@@ -460,3 +460,15 @@ def test_a_cell_of_two_lines(tmp_path):
     assert {"$u$", "$v$"} <= {r.tex for r in records} and "\\shortstack{i" in _for_pandoc(tex, None)[1]
     own = paper(table, "\\newcommand{\\thead}[1]{\\textbf{#1}}")
     assert "\\thead{A" in _for_pandoc(own, None)[1]
+
+
+def test_a_table_stays_running_text_when_its_columns_print_something_between_them():
+    head = "\\usepackage{siunitx}\\newcolumntype{N}{S@{$\\pm$}S}\\newcolumntype{Y}{>{\\centering}X}"
+    for spec in ("lS@{$\\pm$}S", "lS!{$\\times$}S", "S@{.}l", "S@{\\,--\\,}S", "l*{2}{S@{/}}", "lN", "S@{\\hspace{2pt}:}S", "S@{\\unit}S"):
+        tex = paper("\\begin{tabular}{%s} a & 1 & 2 \\\\ \\end{tabular}" % spec, head)
+        assert _for_pandoc(tex, None)[1] == tex, spec
+    for between in ("", "\\hspace{3pt}", "\\hspace*{0.5\\tabcolsep}", "\\extracolsep{\\fill}", "\\quad", "\\,", "~", "\\hskip 1.5em plus 2pt",
+                    "\\hspace{-1pt}\\vrule width 0.4pt\\;", "\\vrule", "\\color{gray!20}\\vline", "\\kern-2pt", "|"):
+        out = _for_pandoc(paper("\\begin{tabular}{l@{%s}S!{%s}Y} a & 1 & 2 \\\\ \\end{tabular}" % (between, between), head), None)[1]
+        out = out[out.index("\\begin{tabular}"):]
+        assert "}S" not in out and "Y}" not in out, between
