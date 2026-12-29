@@ -11,6 +11,8 @@ their SHA-256 sums and what each release was tested with.
   equation that cannot be read back at export is noted instead of aborting the export.
 - Word to Markdown no longer loses Title, Subtitle or Date paragraphs inside Word content controls or text
   boxes (such as cover pages).
+- Raw LaTeX environments (`align`, `equation`, `gather`, ...) in Markdown files and passages now keep the
+  author's macro spelling on export to Word and back to Markdown.
 
 ## 0.10.1 (2026-12-26)
 

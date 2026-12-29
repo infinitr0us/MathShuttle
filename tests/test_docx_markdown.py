@@ -396,6 +396,79 @@ def test_recall_does_not_give_a_variable_an_earlier_macro_equation(tmp_path):
     assert re.findall(r"\$+([^$]+)\$+", docx_to_markdown(listing)[0]) == [r"n \in \N", "n"]
 
 
+def test_raw_latex_environments_in_markdown_keep_macro_spelling(tmp_path):
+    body = (
+        "# Notes\n\n"
+        "\\newcommand{\\R}{\\mathbb{R}}\n\n"
+        "\\begin{align}\n  a &= b + c \\\\\n    &= \\R d\n\\end{align}\n\n"
+        "\\begin{align*}\n  p &= \\R q\n\\end{align*}\n\n"
+        "\\begin{equation}\n  u = \\R v\n\\end{equation}\n\n"
+        "\\begin{gather}\n  w = \\R z\n\\end{gather}\n\n"
+        "and $x \\in \\R d$.\n"
+    )
+    md, docx, passage, listing = (tmp_path / n for n in ("paper.md", "paper.docx", "passage.docx", "list.docx"))
+    md.write_text(body, encoding="utf-8")
+    document_to_word(str(md), str(docx))
+    back, notes = docx_to_markdown(docx)
+    assert not notes and r"\mathbb{R}" not in back
+    assert back.count(r"\R") == 5
+
+    # Passage and equation-list exports of the same text keep the macro spelling too.
+    passage_to_word(body, str(passage))
+    pback, pnotes = docx_to_markdown(passage)
+    assert not pnotes and r"\mathbb{R}" not in pback and pback.count(r"\R") == 5
+
+    documents.write_docx(documents.read_document(str(md)), str(listing))
+    lback, lnotes = docx_to_markdown(listing)
+    assert not lnotes and r"\mathbb{R}" not in lback and lback.count(r"\R") == 5
+
+    # YAML header-includes definition.
+    ym, ydocx = tmp_path / "yaml.md", tmp_path / "yaml.docx"
+    ym.write_text("---\nheader-includes:\n  - |\n    \\newcommand{\\R}{\\mathbb{R}}\n---\n\n"
+                  "\\begin{align}\n  a &= \\R d\n\\end{align}\n\nand $x \\in \\R d$.\n", encoding="utf-8")
+    document_to_word(str(ym), str(ydocx))
+    yback, ynotes = docx_to_markdown(ydocx)
+    assert not ynotes and r"\mathbb{R}" not in yback and yback.count(r"\R") == 2
+
+    # Regular markdown_maths / read_markdown keeps the expanded reading (no cache clash).
+    assert all(r"\mathbb{R}" in eq.tex for eq in pandoc_engine.read_markdown(body))
+
+
+def test_raw_latex_macro_edge_cases_in_markdown(tmp_path):
+    # \renewcommand between two aligns, shorthand \be...\ee in raw TeX, \input definitions,
+    # and a macro defined in the same raw block as the align.
+    (tmp_path / "defs.tex").write_text("\\newcommand{\\Dom}{\\mathcal{D}}\n", encoding="utf-8")
+    md, docx = tmp_path / "edges.md", tmp_path / "edges.docx"
+    md.write_text(
+        "\\input{defs}\n\n"
+        "\\newcommand{\\R}{\\mathbb{R}}\n\n"
+        "\\begin{align}\n  a &= \\R x\n\\end{align}\n\n"
+        "\\renewcommand{\\R}{\\mathcal{R}}\n\n"
+        "\\begin{align}\n  b &= \\R y\n\\end{align}\n\n"
+        "\\newcommand{\\be}{\\begin{equation}}\n"
+        "\\newcommand{\\ee}{\\end{equation}}\n\n"
+        "\\begin{center}\n\\be\n  u = 1\n\\ee\n\\end{center}\n\n"
+        "and $v = 2$.\n\n"
+        "\\begin{align}\n  c &= \\Dom z\n\\end{align}\n\n"
+        "\\newcommand{\\K}{\\mathbb{K}}\n"
+        "\\begin{align}\n  d &= \\K w\n\\end{align}\n",
+        encoding="utf-8",
+    )
+    document_to_word(str(md), str(docx))
+    back, notes = docx_to_markdown(docx)
+    assert not notes
+    assert re.search(r"a\s*&=\s*(?:\\R|\\mathbb\{R\})\s*x", back)
+    assert re.search(r"b\s*&=\s*(?:\\R|\\mathcal\{R\})\s*y", back)
+    assert "u = 1" in back and "$v = 2$" in back
+    assert re.search(r"c\s*&=\s*(?:\\Dom|\\mathcal\{D\})\s*z", back)
+    assert re.search(r"d\s*&=\s*(?:\\K|\\mathbb\{K\})\s*w", back)
+    # The two aligns around \renewcommand still hold distinct maths in Word.
+    word_eqs = [f.equation.tex for f in documents.read_docx(str(docx)).found]
+    assert any(r"\mathbb{R}" in t and "x" in t for t in word_eqs)
+    assert any(r"\mathcal{R}" in t and "y" in t for t in word_eqs)
+
+
+
 @pytest.mark.parametrize("text,expected", [
     # another kind of equation (a matrix from a macro) stops the pairing by position
     (r"\newcommand{\N}{\mathbb{N}}" "\n" r"\newcommand{\col}[2]{\begin{pmatrix}#1\\#2\end{pmatrix}}" "\n\n"

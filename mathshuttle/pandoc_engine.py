@@ -619,7 +619,7 @@ _RAW_MATH = re.compile(r"\$|\\\(|\\\[|\\begin\s*\{(?:%s)\}" % "|".join(re.escape
 
 
 def markdown_maths(node, out: List[Equation], definitions: Optional[List[str]] = None,
-                   cwd: Optional[str] = None) -> None:
+                   cwd: Optional[str] = None, expand_macros: bool = True) -> None:
     """The equations of pandoc JSON read from Markdown, in order: its Math, and the maths of raw TeX in it
     (a \\begin{align} ... \\end{align} written straight into the text), read by the LaTeX reader (in
     `cwd`, where \\input finds its files) after the definitions (\\newcommand ...) of the raw TeX
@@ -638,33 +638,37 @@ def markdown_maths(node, out: List[Equation], definitions: Optional[List[str]] =
             includes = re.search(r"\\(?:input|include)(?![a-zA-Z@])", raw)
             if _RAW_MATH.search(raw) or includes:
                 try:
-                    # after the definitions so far; their own maths (an \input file's) was found already
-                    before = len(_latex_maths("\n".join(definitions), cwd)) if definitions else 0
-                    out.extend(_latex_maths("\n".join(definitions + [raw]), cwd)[before:])
+                    if not expand_macros:
+                        out.extend(_latex_maths(raw, cwd, expand_macros=False))
+                    else:
+                        # after the definitions so far; their own maths (an \input file's) was found already
+                        before = len(_latex_maths("\n".join(definitions), cwd)) if definitions else 0
+                        out.extend(_latex_maths("\n".join(definitions + [raw]), cwd)[before:])
                 except ConversionError:
                     pass  # raw TeX that is not maths after all
             if includes or _MACRO_DEF.search(raw) or re.search(r"\\(?:DeclareMathOperator|let)(?![a-zA-Z@])", raw):
                 definitions.append(raw)  # for the raw TeX after it
             return
         for v in node.values():
-            markdown_maths(v, out, definitions, cwd)
+            markdown_maths(v, out, definitions, cwd, expand_macros)
     elif isinstance(node, list):
         for v in node:
-            markdown_maths(v, out, definitions, cwd)
+            markdown_maths(v, out, definitions, cwd, expand_macros)
 
 
 _LATEX_MATHS_CACHE: dict = {}
 
 
-def _latex_maths(source: str, cwd: Optional[str]) -> List[Equation]:
+def _latex_maths(source: str, cwd: Optional[str], expand_macros: bool = True) -> List[Equation]:
     """The equations pandoc's LaTeX reader finds in `source` (run in `cwd`); remembered for the walk."""
-    key = (source, cwd)
+    key = (source, cwd, expand_macros)
     if key not in _LATEX_MATHS_CACHE:
         if len(_LATEX_MATHS_CACHE) > 64:
             _LATEX_MATHS_CACHE.clear()
         found: List[Equation] = []
-        _collect_math(json.loads(_run(["-f", "latex", "-t", "json"], source.encode("utf-8"), cwd=cwd)[0])["blocks"],
-                      found)
+        fmt = "latex" if expand_macros else "latex-latex_macros"
+        args = ["-f", fmt, "-t", "json"] + ([] if cwd else ["--sandbox"])
+        _collect_math(json.loads(_run(args, source.encode("utf-8"), cwd=cwd)[0])["blocks"], found)
         _LATEX_MATHS_CACHE[key] = found
     return list(_LATEX_MATHS_CACHE[key])
 
@@ -699,16 +703,17 @@ def _without_obsidian_comments(text: str) -> str:
 
 
 def markdown_blocks(text: str, fmt: str = MARKDOWN, cwd: Optional[str] = None,
-                    meta: Optional[dict] = None) -> "tuple[list, str]":
+                    meta: Optional[dict] = None, sandbox: bool = False) -> "tuple[list, str]":
     """pandoc's JSON blocks of Markdown text and its warnings (`meta`, if given, gets its metadata: the
     title and authors of its YAML header).  An inline "equation" that is money (a number, then prose:
     "$5.00 ($p$ after tax)" gives "5.00 (") is read again with its $ escaped, so that the dollar it took
     as its end starts the equation it belongs to."""
     _LATEX_MATHS_CACHE.clear()  # (an \input file may have changed since the last reading)
     text = _without_obsidian_comments(text)
+    args = ["-f", fmt, "-t", "json"] + (["--sandbox"] if sandbox else [])
     rounds = 8
     while True:
-        out, err = _run(["-f", fmt, "-t", "json"], text.encode("utf-8"), cwd=cwd)
+        out, err = _run(args, text.encode("utf-8"), cwd=cwd)
         document = json.loads(out)
         blocks = document["blocks"]
         if meta is not None:

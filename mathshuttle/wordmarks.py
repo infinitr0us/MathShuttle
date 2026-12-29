@@ -62,10 +62,11 @@ def raw_equations(text, fmt, folder=None):
     """Read equation bodies without expanding their macro calls, with the heading of each."""
     from .wordexport import _split_grouped
     raw, sections = [], []
+    markdown = fmt.startswith("markdown")
     try:
-        if fmt == "markdown" and folder:
+        if markdown:
             meta = {}
-            blocks, _ = markdown_blocks(text, fmt + "-latex_macros", folder, meta=meta)
+            blocks, _ = markdown_blocks(text, fmt + "-latex_macros", folder, meta=meta, sandbox=not folder)
         else:
             args = ["-f", fmt + "-latex_macros", "-t", "json"]
             data = json.loads(_run(args if folder else args + ["--sandbox"], text.encode("utf-8"), cwd=folder)[0])
@@ -80,8 +81,8 @@ def raw_equations(text, fmt, folder=None):
             words = []
             documents._inline_text(block["c"][2], words)
             heading = "".join(words)
-        if fmt == "markdown" and folder:
-            markdown_maths(block, raw, definitions, folder)
+        if markdown:
+            markdown_maths(block, raw, definitions, folder, expand_macros=False)
         else:
             _collect_math(block, raw)
         sections.extend([heading] * (len(raw) - len(sections)))
