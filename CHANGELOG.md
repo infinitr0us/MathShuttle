@@ -3,7 +3,7 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
-## Unreleased
+## 0.10.2 (2026-12-29)
 
 ### Fixed
 - Blank and spacing-only equations (`$\!$`, `$\hspace{0pt}$`, `10$\,$GeV`, `$~$`, `$\quad$`) no longer abort
