@@ -58,6 +58,19 @@ named), tables and sections as pandoc converts them, and algorithms (`algpseudoc
 a line for each statement. A command pandoc does not know is left out, as in pandoc's own conversions
 (`\pageref` and `\nameref` among them); a note names those with maths or a drawing in them.
 
+### Tables that need a look
+
+Tables with the paper's own column types (`\newcolumntype`), siunitx's `S` columns or cells of two lines
+(`\makecell`, `\shortstack`) arrive as Word tables. Check these:
+
+* Something printed between two columns, as in `r@{$\pm$}l` or `r@{.}l`: a table with ordinary columns
+  becomes a Word table **without that sign**, and no note says so. Next to an `S` column or one of the
+  paper's own, the table comes as plain text with the sign in the column list, and a note names it.
+* dcolumn's `D{.}{.}{2.1}` columns: plain text, and a note names the table.
+* `deluxetable` (AASTeX) and `tblr` (tabularray): plain text, without a note.
+
+A table that comes as plain text keeps its numbers, separated by `&`, but not its caption.
+
 ## A Word file as Markdown
 
 Open a `.docx` with **Open file...**, choose **Whole file as Markdown...** and save the `.md` file.

@@ -3,7 +3,7 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
-## Unreleased
+## 0.10.3 (2026-12-29)
 
 ### Fixed
 - A paper whose style file has its own `\title` or `\name` (ICASSP's `spconf.sty`) keeps its title and authors
@@ -13,6 +13,7 @@ their SHA-256 sums and what each release was tested with.
   something printed between two columns (`S@{$\pm$}S`).
 - A table cell of two lines (`\makecell`, `\shortstack`, `\thead`) keeps its text, and its table stays a table.
 - The columns of a `\cmidrule(lr){2-3}` or `\cline{2-3}` are no longer printed into the next cell ("2-3 Method").
+- A row that starts with a number keeps it after `\addlinespace`.
 
 ## 0.10.2 (2026-12-29)
 

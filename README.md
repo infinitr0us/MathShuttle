@@ -53,6 +53,9 @@ in the Word export.
    **Paste from Word/PowerPoint** (Ctrl+Shift+V).
 3. Your macros: **Macros...** takes your paper's macro file or preamble, once.
 4. A whole paper: **Open file...**, then **Whole file as Word...**, or `mathshuttle word paper.tex -o paper.docx`.
+   Some tables need a look afterwards ([which ones](https://github.com/infinitr0us/MathShuttle/blob/main/docs/documents.md#tables-that-need-a-look)):
+   a sign set between two columns (`r@{$\pm$}l`) is lost, and `deluxetable`, `tabularray` and `D{}` columns
+   come as plain text.
 
 On the Mac, Cmd takes the place of Ctrl. The window follows the system's light or dark mode. On
 Windows and Linux you can fix one: set `"theme"` to `"light"`, `"dark"` or `"native"` (Tk's own look) in
