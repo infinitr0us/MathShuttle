@@ -417,3 +417,19 @@ def test_table_in_input_file_and_ordinary_table_unchanged(tmp_path):
     assert _with_inputs(str(src), ordinary) == ordinary
     assert _for_pandoc(ordinary, str(tmp_path))[1] == ordinary
 
+
+
+def test_signs_and_commands_in_front_of_numbers_in_s_columns(tmp_path):
+    md, _, records = export(tmp_path, paper(
+        "\\begin{tabular}{ZSS}\na & \\le 5 & \\approx 3 \\\\\nb & 1.2\\pm0.1 & \\B-1.5 \\\\\n"
+        "c & \\ge7 & \\color{red}8 \\\\\nd & \\multirow{2}{*}{9} & $\\le \\gamma 6$ \\\\\n\\end{tabular}\n" + BODY,
+        "\\usepackage{siunitx}\\newrobustcmd{\\B}{\\bfseries}\\newcolumntype{Z}{>{\\sffamily}l}"))
+    assert _md_tables(md) == [[["a", "\u2264 5", "\u2248 3"], ["b", "1.2\u00b10.1", "-1.5"], ["c", "\u22657", "8"],
+                               ["d", "9", "$\\le \\gamma 6$"]]]
+    assert "$\\le \\gamma 6$" in [r.tex for r in records]
+
+
+def test_the_note_on_running_tables_is_the_word_export_s(tmp_path):
+    (tmp_path / "paper.tex").write_text(paper("\\begin{tabular}{lQ} a & $b$ \\\\ \\end{tabular}"), encoding="utf-8")
+    result = read_document(str(tmp_path / "paper.tex"))
+    assert [f.source_tex for f in result.found] == ["b"] and not any("running text" in n for n in result.notes)

@@ -1309,7 +1309,7 @@ def _with_inputs(path: str, text: str) -> str:
         return tree.joined()
     if any(tables._TABLE_BEGIN.search(plain) for plain in parts):
         whole = _local_sources(path, text)
-        if any(tables.would_rewrite(tree.text[part], whole) for part in tree.text if part != tree.paper):
+        if any(tables.rewrite_tables(data, whole) != data for part, data in tree.text.items() if part != tree.paper):
             return tree.joined()
     return text
 
@@ -1446,7 +1446,8 @@ def _read_latex_blocks(text: str, folder: Optional[str], notes: List[str], raw: 
         else:
             out, err, log = _run_logged(args, data, folder)
             notes.extend(_left_out(log, first))
-            notes.extend(_running_tables(log, first))
+            if meta is not None:  # (the Word export: in a list of the equations no table is missed)
+                notes.extend(_running_tables(log, first))
         document = json.loads(out)
         if meta is not None:
             meta.update(document.get("meta") or {})

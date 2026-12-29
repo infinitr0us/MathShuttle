@@ -23,11 +23,12 @@ _PANDOC_DECLS = frozenset("\\" + n for n in (
     "tiny scriptsize footnotesize small normalsize large Large LARGE huge Huge"
 ).split())
 
-# Zero-argument layout commands dropped inside >{...}/<{...} of a rewritten spec.
+# Zero-argument layout commands (and fonts) dropped inside >{...}/<{...} of a rewritten spec.
 _LAYOUT_ZERO = frozenset("\\" + n for n in (
     "centering raggedright raggedleft RaggedRight RaggedLeft Centering arraybackslash "
     "noindent ignorespaces unskip relax strut leavevmode par hfill hfil vfill vfil "
-    "enskip quad qquad enspace thinspace negthinspace"
+    "enskip quad qquad enspace thinspace negthinspace "
+    "sffamily rmfamily normalfont mdseries upshape sf sc boldmath"  # (fonts pandoc does not know: only the look goes)
 ).split()) | {"\\,", "\\;", "\\!", "\\:"}
 
 _LENGTH_UNIT = r"(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu|px|fil|fill|filll)(?![A-Za-z])"
@@ -41,21 +42,25 @@ _SETLENGTH_TARGETS = frozenset("\\" + n for n in (
     "hsize linewidth textwidth columnwidth parskip parindent tabcolsep baselineskip leftskip rightskip"
 ).split())
 
-# In S-column tables: commands that must not get {} before a following number.
-_SKIP_BRACE_CMDS = frozenset("\\" + n for n in (
-    "hskip vskip kern mkern mskip "
+# In S-column tables: signs that siunitx takes in a number, without $ (pandoc drops them, some with the number),
+# and commands that must not get {} before a following number.
+_SIGNS = {"pm": "\u00b1", "mp": "\u2213", "times": "\u00d7", "cdot": "\u00b7", "approx": "\u2248", "le": "\u2264",
+          "leq": "\u2264", "ll": "\u226a", "ge": "\u2265", "geq": "\u2265", "gg": "\u226b", "infty": "\u221e"}
+_SKIP_BRACE_CMDS = frozenset((
+    "hskip vskip kern mkern mskip multirow multicolumn "
     "hline toprule midrule bottomrule endhead endfirsthead endfoot endlastfoot cr"
 ).split())
 
-_SKIP_IN_S = re.compile(
-    r"\\[^()\[\]a-zA-Z]|%[^\n]*|\$\$[\s\S]*?\$\$|\$(?:\\[\s\S]|[^$\\\n]|\n(?!\s*\n))*\$"
+# A comment or a formula in the body of a table (nothing in them changes), or a command.
+_IN_BODY = re.compile(
+    r"%[^\n]*|\$\$[\s\S]*?\$\$|\$(?:\\[\s\S]|[^$\\\n]|\n(?!\s*\n))*\$"
     r"|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]"
     r"|\\begin\s*\{(?P<env>(?:equation|align|alignat|gather|multline|flalign|eqnarray|displaymath|math)\*?)\}"
     r"[\s\S]*?\\end\s*\{(?P=env)\}"
-    r"|\\ensuremath(?![A-Za-z@])\s*(?=\{)"
+    r"|(?P<ensure>\\ensuremath(?![A-Za-z@])\s*(?=\{))"
+    r"|\\(?P<command>[A-Za-z@]+)(?:\s*\[[^\[\]{}]*\])?|\\[\s\S]"
 )
-_S_NUM_FOLLOW = re.compile(r"\s+[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?!" + _LENGTH_UNIT + r")")
-_S_CMD = re.compile(r"(\\[A-Za-z@]+)((?:\s*\[[^\[\]{}]*\])?)")
+_NUMBER_FOLLOWS = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?!\d|" + _LENGTH_UNIT + r")")
 _MAX_DEPTH = 16
 
 
@@ -437,82 +442,23 @@ def _find_env_end(plain: str, pos: int, env: str) -> int:
     return -1
 
 
-def _rewrite_s_body(body: str) -> str:
-    """Keep S-column cells intact outside maths and comments: \\pm/\\times as Unicode, and {} after a
-    command directly followed by whitespace and a non-length number."""
-    def rewrite_plain(chunk: str) -> str:
-        def repl(m: "re.Match") -> str:
-            cmd, opt = m.group(1), m.group(2)
-            if not opt and cmd == "\\pm":
-                return "\u00b1"
-            if not opt and cmd == "\\times":
-                return "\u00d7"
-            if cmd not in _SKIP_BRACE_CMDS and _S_NUM_FOLLOW.match(chunk, m.end()):
-                return m.group(0) + "{}"
-            return m.group(0)
-        return _S_CMD.sub(repl, chunk)
-
-    out: List[str] = []
-    pos, n = 0, len(body)
-    while pos < n:
-        m = _SKIP_IN_S.search(body, pos)
+def _body_edits(plain: str, start: int, end: int) -> List[Tuple[int, int, str]]:
+    """What keeps the cells of a table with S columns whole, outside maths and comments: the signs of a number as
+    characters, and {} after a command in front of a number, which pandoc drops with a command it does not know."""
+    edits: List[Tuple[int, int, str]] = []
+    pos = start
+    while pos < end:
+        m = _IN_BODY.search(plain, pos, end)
         if not m:
-            out.append(rewrite_plain(body[pos:]))
             break
-        if m.start() > pos:
-            out.append(rewrite_plain(body[pos:m.start()]))
-        if m.group(0).startswith("\\ensuremath"):
-            end = compat._group_end(body, m.end())
-            if end > 0:
-                out.append(body[m.start():end])
-                pos = end
-                continue
-        out.append(m.group(0))
         pos = m.end()
-    return "".join(out)
-
-
-def _subtract_spans(ranges: List[Tuple[int, int]], exclude: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
-    """Merge `ranges` and cut out any sub-ranges in `exclude`."""
-    if not ranges:
-        return []
-    merged: List[Tuple[int, int]] = []
-    for a, b in sorted(ranges):
-        if merged and a <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
-        else:
-            merged.append((a, b))
-    for xa, xb in sorted(exclude):
-        nxt: List[Tuple[int, int]] = []
-        for a, b in merged:
-            if xb <= a or xa >= b:
-                nxt.append((a, b))
-            else:
-                if a < xa:
-                    nxt.append((a, xa))
-                if xb < b:
-                    nxt.append((xb, b))
-        merged = nxt
-    return merged
-
-
-def would_rewrite(text: str, whole: str) -> bool:
-    """True when `text` has at least one table whose column spec :func:`rewrite_tables` will rewrite."""
-    if not _TABLE_BEGIN.search(text):
-        return False
-    defs = _parse_newcolumntypes(whole)
-    has_siunitx = bool(_SIUNITX.search(_clean_source(whole)))
-    plain = compat.without_verbatim(text)
-    for m in _TABLE_BEGIN.finditer(plain):
-        if compat._in_comment(plain, m.start()):
-            continue
-        span = _find_table_spec(plain, m.end(), m.group(1))
-        if not span:
-            continue
-        spec = text[span[0] + 1:span[1] - 1]
-        if not _is_pandoc_native(spec) and _rewrite_spec(spec, defs, has_siunitx) is not None:
-            return True
-    return False
+        if m["ensure"]:
+            pos = max(pos, compat._group_end(plain, pos))
+        elif m["command"] in _SIGNS:
+            edits.append((m.start(), m.start("command") + len(m["command"]), _SIGNS[m["command"]]))
+        elif m["command"] and m["command"] not in _SKIP_BRACE_CMDS and _NUMBER_FOLLOWS.match(plain, m.end(), end):
+            edits.append((m.end(), m.end(), "{}"))
+    return edits
 
 
 def rewrite_tables(text: str, whole: str) -> str:
@@ -522,41 +468,24 @@ def rewrite_tables(text: str, whole: str) -> str:
     defs = _parse_newcolumntypes(whole)
     has_siunitx = bool(_SIUNITX.search(_clean_source(whole)))
     plain = compat.without_verbatim(text)
-    edits: List[Tuple[int, int, str]] = []
-    headers: List[Tuple[int, int]] = []
-    s_bodies: List[Tuple[int, int]] = []
+    specs: List[Tuple[int, int, str]] = []
+    cells = set()  # (a set: a table in a cell of another is in both bodies)
     for m in _TABLE_BEGIN.finditer(plain):
         if compat._in_comment(plain, m.start()):
             continue
-        env = m.group(1)
-        span = _find_table_spec(plain, m.end(), env)
+        span = _find_table_spec(plain, m.end(), m.group(1))
         if not span:
             continue
-        headers.append((m.start(), span[1]))
         spec = text[span[0] + 1:span[1] - 1]
-        if _is_pandoc_native(spec):
-            continue
-        res = _rewrite_spec(spec, defs, has_siunitx)
+        res = None if _is_pandoc_native(spec) else _rewrite_spec(spec, defs, has_siunitx)
         if res is None:
             continue
-        new_spec, has_s = res
-        edits.append((span[0] + 1, span[1] - 1, new_spec))
-        if has_s:
-            body_end = _find_env_end(plain, span[1], env)
-            if body_end > span[1]:
-                s_bodies.append((span[1], body_end))
-    if not edits:
-        return text
-    for a, b in _subtract_spans(s_bodies, headers):
-        rewritten = _rewrite_s_body(text[a:b])
-        if rewritten != text[a:b]:
-            edits.append((a, b, rewritten))
-    edits.sort(key=lambda e: e[0])
+        specs.append((span[0] + 1, span[1] - 1, res[0]))
+        if res[1]:
+            cells.update(_body_edits(plain, span[1], _find_env_end(plain, span[1], m.group(1))))
     out: List[str] = []
     last = 0
-    for a, b, replacement in edits:
-        out.append(text[last:a])
-        out.append(replacement)
+    for a, b, replacement in sorted(specs + [e for e in cells if not any(a <= e[0] < b for a, b, _ in specs)]):
+        out += [text[last:a], replacement]
         last = b
-    out.append(text[last:])
-    return "".join(out)
+    return "".join(out) + text[last:]
