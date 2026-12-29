@@ -8,7 +8,7 @@ does not read are rewritten; anything that cannot be resolved safely stays uncha
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from . import compat
 
@@ -62,6 +62,10 @@ _IN_BODY = re.compile(
 )
 # What follows \cmidrule and \cline: [width](trim){2-3}, which pandoc prints into the next cell.
 _RANGE = re.compile(r"\s*(?:\[[^\[\]]*\]\s*)?(?:\([^()]*\)\s*)?\{[^{}]*\}")
+# A cell of two lines, \makecell[l]{a\\b}: pandoc drops its text, and gives up on the table in a \multirow.
+_TWO_LINES = ("makecell", "shortstack", "thead")
+_TWO_LINES_OPTIONS = re.compile(r"\*?\s*(?:\[[^\[\]]*\]\s*)?(?=\{)")
+_OWN_TWO_LINES = re.compile(r"(?:command\s*\*?\s*\{?|def|\\let)\s*\\(%s)(?![A-Za-z@])" % "|".join(_TWO_LINES))
 _NUMBER_FOLLOWS = re.compile(r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?!\d|" + _LENGTH_UNIT + r")")
 _MAX_DEPTH = 16
 
@@ -444,10 +448,11 @@ def _find_env_end(plain: str, pos: int, env: str) -> int:
     return -1
 
 
-def _body_edits(plain: str, start: int, end: int, siunitx: bool) -> List[Tuple[int, int, str]]:
+def _body_edits(plain: str, start: int, end: int, siunitx: bool, own: Set[str]) -> List[Tuple[int, int, str]]:
     """What keeps the cells of a table as they are, outside maths and comments: \\hline for a rule under some of the
-    columns; with S columns also the signs of a number as characters, and {} after a command in front of a number,
-    which pandoc drops with a command it does not know."""
+    columns, \\parbox for a cell of two lines (unless the paper has such a command of its `own`); with S columns
+    also the signs of a number as characters, and {} after a command in front of a number, which pandoc drops with
+    a command it does not know."""
     edits: List[Tuple[int, int, str]] = []
     pos = start
     while pos < end:
@@ -462,6 +467,10 @@ def _body_edits(plain: str, start: int, end: int, siunitx: bool) -> List[Tuple[i
             if columns:
                 pos = columns.end()
                 edits.append((m.start(), pos, "\\hline " + "\n" * plain.count("\n", m.start(), pos)))
+        elif m["command"] in _TWO_LINES and m["command"] not in own:
+            options = _TWO_LINES_OPTIONS.match(plain, m.end("command"), end)
+            if options:
+                edits.append((m.start(), options.end(), "\\parbox{1cm}" + "\n" * options.group().count("\n")))
         elif not siunitx:
             continue
         elif m["command"] in _SIGNS:
@@ -477,6 +486,7 @@ def rewrite_tables(text: str, whole: str) -> str:
         return text
     defs = _parse_newcolumntypes(whole)
     has_siunitx = bool(_SIUNITX.search(_clean_source(whole)))
+    own = set(_OWN_TWO_LINES.findall(whole))
     plain = compat.without_verbatim(text)
     specs: List[Tuple[int, int, str]] = []
     cells = set()  # (a set: a table in a cell of another is in both bodies)
@@ -490,7 +500,7 @@ def rewrite_tables(text: str, whole: str) -> str:
         res = None if _is_pandoc_native(spec) else _rewrite_spec(spec, defs, has_siunitx)
         if res:
             specs.append((span[0] + 1, span[1] - 1, res[0]))
-        cells.update(_body_edits(plain, span[1], _find_env_end(plain, span[1], m.group(1)), bool(res and res[1])))
+        cells.update(_body_edits(plain, span[1], _find_env_end(plain, span[1], m.group(1)), bool(res and res[1]), own))
     out: List[str] = []
     last = 0
     for a, b, replacement in sorted(specs + [e for e in cells if not any(a <= e[0] < b for a, b, _ in specs)]):

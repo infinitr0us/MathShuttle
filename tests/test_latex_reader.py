@@ -253,7 +253,7 @@ def test_title_and_name_redefined_by_style_file(tmp_path):
     with zipfile.ZipFile(tmp_path / "paper.docx") as z:
         doc_xml = z.read("word/document.xml").decode("utf-8")
     assert 'w:val="Title"' in doc_xml and 'w:val="Author"' in doc_xml
-    assert not any("came out as running text" in n for n in notes)
+    assert not any("came as running text" in n for n in notes)
 
 
 def test_title_untouched_when_paper_defines_it_or_style_prints(tmp_path):
@@ -335,7 +335,7 @@ def test_custom_and_siunitx_table_columns_cell_by_cell(tmp_path):
     assert prepared.count("\n") == tex.count("\n")
 
     md, notes, records = export(tmp_path, tex)
-    assert not any("came out as running text" in n for n in notes)
+    assert not any("came as running text" in n for n in notes)
     assert "$1.2 \\pm 0.1$" in md
     assert any(r.tex == "$1.2 \\pm 0.1$" for r in records)
 
@@ -372,7 +372,8 @@ def test_unrewritable_tables_stay_unchanged_with_note(tmp_path):
     bad_input = "\\begin{tabular*}{\\linewidth}{D{.}{.}{2}l}\n7.8 & $v$ \\\\\n\\end{tabular*}\n"
     (tmp_path / "badtab.tex").write_text(bad_input, encoding="utf-8")
     tex = paper(
-        "\\begin{tabular}{D{.}{.}{2}l}\n1.2 & $u$ \\\\\n\\end{tabular}\n"
+        "\\begin{table}\\caption{C}\\label{tab:u}\n"
+        "\\begin{tabular}{D{.}{.}{2}l}\n1.2 & $u$ \\\\\n\\end{tabular}\n\\end{table}\n"
         "\\begin{tabular}{l M}\nA & 2 \\\\\n\\end{tabular}\n"
         "$$\\begin{array}{D{.}{.}{2}} 1 \\end{array}$$\n"
         "\\input{badtab}\n" + BODY,
@@ -383,12 +384,10 @@ def test_unrewritable_tables_stay_unchanged_with_note(tmp_path):
     assert "\\begin{tabular}{l M}" in prepared
 
     _, notes, _ = export(tmp_path, tex)
-    running = [n for n in notes if "came out as running text" in n]
+    running = [n for n in notes if "came as running text" in n]
     assert len(running) == 1
-    assert running[0].startswith("3 tables came out as running text, as pandoc does not read them:")
-    assert "tabular, line " in running[0]
-    assert "tabular*, badtab.tex line 1" in running[0]
-    assert "array" not in running[0]
+    assert running == ["3 tables came as running text, as pandoc does not read them: tab:u, badtab.tex line 1, "
+                       "1 without a \\label."]
     assert not any(n.startswith("Left out") and "tabular" in n for n in notes)
 
 
@@ -400,7 +399,7 @@ def test_table_in_input_file_and_ordinary_table_unchanged(tmp_path):
     md, notes, records = export(tmp_path, tex)
     assert [["Row", "$x + \\R$"]] in _md_tables(md)
     assert {r.file for r in records} == {"paper.tex", "part.tex"}
-    assert not any("came out as running text" in n for n in notes)
+    assert not any("came as running text" in n for n in notes)
 
     # Ordinary table in an \input file: _with_inputs must not join; _for_pandoc leaves text unchanged.
     plain_part = "\\begin{tabular}{l>{\\centering\\arraybackslash}p{2cm}*{2}{c}}\nA & 1 & 2 & 3 \\\\\n\\end{tabular}\n"
@@ -449,3 +448,15 @@ def test_the_columns_of_a_rule_are_not_text(tmp_path):
     assert [[c for c in r if c] for r in second] == [[c for c in r if c] for r in rows]
     assert [[c for c in r if c] for r in first[:4]] == [[c for c in r if c] for r in rows] and first[4][0] == "6"
     assert {r.file for r in records} == {"paper.tex", "part.tex"}
+
+
+def test_a_cell_of_two_lines(tmp_path):
+    table = ("\\begin{tabular}{lcc}\n\\multirow{2}[6]{*}{\\makecell[c]{ID\\\\Data $u$}} & \\multicolumn{2}{c}{\\thead{A\\\\B}} \\\\\n"
+             "& 1 & 2 \\\\\n\\shortstack{q\\\\r $v$} & \\makecell*{3\\\\4} & $\\sum_{\\shortstack{i\\\\j}}$ \\\\\n\\end{tabular}\n")
+    tex = paper(table + BODY)
+    md, _, records = export(tmp_path, tex)
+    rows = [[c for c in r if c] for r in _md_tables(md)[0]]
+    assert rows[:2] == [["ID Data $u$", "A B"], ["1", "2"]] and rows[2][:2] == ["q r $v$", "3 4"]
+    assert {"$u$", "$v$"} <= {r.tex for r in records} and "\\shortstack{i" in _for_pandoc(tex, None)[1]
+    own = paper(table, "\\newcommand{\\thead}[1]{\\textbf{#1}}")
+    assert "\\thead{A" in _for_pandoc(own, None)[1]

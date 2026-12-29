@@ -1378,30 +1378,38 @@ def _left_out(log: list, first: int) -> List[str]:
         name + (" (%d)" % n if n > 1 else "") for name, n in sorted(names.items(), key=lambda item: -item[1])[:12])]
 
 
-def _running_tables(log: list, first: int) -> List[str]:
-    """Tables pandoc skipped (which come out as running text), counted once each; no array, no .sty/.cls."""
-    seen, items = set(), []
+_TABLE_FLOAT = re.compile(r"\\(begin|end)\s*\{(?:sideways|wrap|long)?table\*?\}")
+
+
+def _running_tables(log: list, first: int, text: str) -> List[str]:
+    """The tables that pandoc did not read, whose cells come as running text, by the \\label of their float: one
+    note, or none.  (No line numbers of `text`: its \\input files can be put in.)"""
+    places, names, floats = set(), {}, None
     for entry in log:
-        if entry.get("type") != "SkippedContent":
-            continue
         source, line, content = entry.get("source") or "", entry.get("line") or 0, entry.get("contents") or ""
-        if source.lower().endswith((".sty", ".cls")) or (not source and line < first):
+        place = (source, line, entry.get("column"))
+        if entry.get("type") != "SkippedContent" or not tables._TABLE_BEGIN.match(content) or place in places or \
+                source.lower().endswith((".sty", ".cls")) or (not source and line < first):
             continue
-        m = tables._TABLE_BEGIN.match(content)
-        if not m:
-            continue
-        env = m.group(1)
-        key = (source, line, env)
-        if key in seen:
-            continue
-        seen.add(key)
-        items.append("%s, %s line %d" % (env, source, line) if source else "%s, line %d" % (env, line))
-    if not items:
+        places.add(place)
+        name = "%s line %d" % (source, line) if source else ""
+        if not source:
+            if floats is None:
+                floats, starts = list(_TABLE_FLOAT.finditer(text)), [0] + [m.end() for m in re.finditer("\n", text)]
+            at = starts[min(line, len(starts)) - 1] + (entry.get("column") or 1)
+            before = [m for m in floats if m.start() < at][-1:]
+            after = [m for m in floats if m.start() >= at][:1]
+            if before and after and before[0][1] == "begin" and after[0][1] == "end":
+                label = re.search(r"\\label\s*\{([^{}]*)\}", text[before[0].start():after[0].start()])
+                name = label[1] if label else ""
+        names[name] = names.get(name, 0) + 1
+    if not names:
         return []
-    if len(items) == 1:
-        return ["1 table came out as running text, as pandoc does not read it: %s." % items[0]]
-    shown = "; ".join(items[:12]) + ("; ..." if len(items) > 12 else "")
-    return ["%d tables came out as running text, as pandoc does not read them: %s." % (len(items), shown)]
+    count, unnamed = len(places), names.pop("", 0)
+    shown = [name + (" (%d)" % n if n > 1 else "") for name, n in list(names.items())[:12]]
+    shown += ["..."] * (len(names) > 12) + ["%d without a \\label" % unnamed] * bool(unnamed)
+    return ["%d %s came as running text, as pandoc does not read %s: %s." % (
+        count, "table" if count == 1 else "tables", "it" if count == 1 else "them", ", ".join(shown))]
 
 
 _SKIPPED_MATHS = re.compile(r"(?<!\\)\$[^$]*[^$\s][^$]*\$|\\\(|\\\[|\\begin\s*\{(?:equation|align|gather|multline|eqnarray)")
@@ -1447,7 +1455,7 @@ def _read_latex_blocks(text: str, folder: Optional[str], notes: List[str], raw: 
             out, err, log = _run_logged(args, data, folder)
             notes.extend(_left_out(log, first))
             if meta is not None:  # (the Word export: in a list of the equations no table is missed)
-                notes.extend(_running_tables(log, first))
+                notes.extend(_running_tables(log, first, source))
         document = json.loads(out)
         if meta is not None:
             meta.update(document.get("meta") or {})
