@@ -421,11 +421,15 @@ def mark_export(parts, path, prefix, originals):
             return re.sub(r'w:name="([^"]+)"', lambda n: 'w:name="%s"' % renamed.get(n[1], n[1]), m[0])
 
         parts[name] = re.sub(r"<w:bookmark(?:Start|End)\b[^>]*/>", bookmark, xml).encode("utf-8")
+    unreadable = 0
     for record, tex in zip((r for r in records if not r.picture), read_maths(fragments)):
         if tex is None:
-            raise ConversionError("Could not read back exported equation %d." % record.n)
-        record.key = key(tex)
+            record.key = ""
+            unreadable += 1
+        else:
+            record.key = key(tex)
     _custom_part(parts, path or "", records, getattr(originals, "hashes", {}))
+    return unreadable
 
 
 def manifest(z, main_file=None):

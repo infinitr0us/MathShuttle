@@ -143,3 +143,57 @@ def test_docx_and_pptx_are_not_written_as_whole_documents(tmp_path):
     from mathshuttle.pandoc_engine import ConversionError
     with pytest.raises(ConversionError):
         document_to_word(str(tmp_path / "x.docx"), str(tmp_path / "y.docx"))
+
+
+def test_zero_width_spacing_math_does_not_abort_export(tmp_path):
+    from mathshuttle import documents, wordmarks
+    body = r"A $\!$ B $\hspace{0pt}$ C $\mkern-3mu$ D $\kern0pt$ E."
+    tex = tmp_path / "paper.tex"
+    tex.write_text("\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}\n", encoding="utf-8")
+    md = tmp_path / "paper.md"
+    md.write_text("# Notes\n\n" + body + "\n", encoding="utf-8")
+
+    for src, name in ((tex, "tex.docx"), (md, "md.docx")):
+        out = tmp_path / name
+        notes = document_to_word(str(src), str(out))
+        assert not any("cannot be read back" in n for n in notes)
+        with zipfile.ZipFile(out) as z:
+            records = wordmarks.manifest(z)
+        assert len(records) == 4 and all(r.key == "" for r in records)
+
+    passage_out = tmp_path / "passage.docx"
+    assert not any("cannot be read back" in n for n in passage_to_word(body, str(passage_out)))
+    list_out = tmp_path / "list.docx"
+    assert not any("cannot be read back" in n for n in documents.write_docx(documents.read_document(str(tex)),
+                                                                           str(list_out)))
+
+
+def test_unreadable_exported_equation_keeps_bookmark_and_notes(tmp_path, monkeypatch):
+    from mathshuttle import documents, wordmarks
+    from mathshuttle.wordmath import M
+    paper = tmp_path / "paper.tex"
+    paper.write_text("\\documentclass{article}\n\\begin{document}\nFirst $x$ and $y$.\n\\end{document}\n",
+                     encoding="utf-8")
+    real_read = documents._read_fragments
+
+    def fail_x(fragments):
+        return [None if any(t.text == "x" for t in f.iter(M + "t")) else v
+                for f, v in zip(fragments, real_read(fragments))]
+
+    monkeypatch.setattr(documents, "_read_fragments", fail_x)
+    out = tmp_path / "paper.docx"
+    notes = document_to_word(str(paper), str(out))
+    assert any("1 equation cannot be read back" in n for n in notes)
+    with zipfile.ZipFile(out) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+        records = wordmarks.manifest(z)
+    assert "_MSEq1" in xml and "_MSEq2" in xml
+    assert [r.key for r in records] == ["", "y"]
+
+    list_out = tmp_path / "list.docx"
+    list_notes = documents.write_docx(documents.read_document(str(paper)), str(list_out))
+    assert any("1 equation cannot be read back" in n for n in list_notes)
+    with zipfile.ZipFile(list_out) as z:
+        list_records = wordmarks.manifest(z)
+    assert [r.key for r in list_records] == ["", "y"]
+

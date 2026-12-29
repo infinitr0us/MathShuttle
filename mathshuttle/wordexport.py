@@ -743,7 +743,8 @@ def write_word(blocks: list, path: str, macros: Optional[compat.Macros] = None,
             blocks = _with_fallbacks(blocks, displays)
             err = render()
         missing = sorted({m.group(1) for m in re.finditer(r"Could not fetch resource '?([^'\n]+?)'?(?::|\n|$)", err)})
-        numbered = _finish_docx(path if memory else part, source_path, bookmark, originals, prep.numbers, picture_marks)
+        numbered, unreadable = _finish_docx(path if memory else part, source_path, bookmark, originals, prep.numbers,
+                                            picture_marks)
         for attempt in range(0 if memory else 5):
             try:
                 os.replace(part, target)
@@ -778,6 +779,10 @@ def write_word(blocks: list, path: str, macros: Optional[compat.Macros] = None,
     if numbered:
         notes.append("%d equation number%s at the right margin, as Word numbers equations." % (
             numbered, "" if numbered == 1 else "s"))
+    if unreadable:
+        notes.append("%d equation%s cannot be read back from the Word file, so Compare and the Markdown export "
+                     "will not recognize %s." % (unreadable, "" if unreadable == 1 else "s",
+                                                 "it" if unreadable == 1 else "them"))
     if prep.unresolved:
         notes.append("%d reference%s without a number (no .aux file next to the document, or a label it does "
                      "not hold)." % (prep.unresolved, "" if prep.unresolved == 1 else "s"))
@@ -910,11 +915,11 @@ _ALIGN = "<m:r><m:t>&amp;</m:t></m:r>"
 _PARTS = ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml")
 
 
-def _finish_docx(docx, source_path, bookmark, originals, numbers=None, picture_marks=None) -> int:
+def _finish_docx(docx, source_path, bookmark, originals, numbers=None, picture_marks=None) -> Tuple[int, int]:
     """Finish the equation numbers and the source records of a Word export."""
     from . import wordmarks
     if not originals and not source_path and not picture_marks:
-        return 0
+        return 0, 0
     with zipfile.ZipFile(docx) as z:
         infos = {info.filename: info for info in z.infolist()}
         files = {name: z.read(name) for name in infos}
@@ -933,14 +938,14 @@ def _finish_docx(docx, source_path, bookmark, originals, numbers=None, picture_m
                 files[part] = re.sub(r"<m:oMath>([\s\S]*?)</m:oMath>", omath, xml).encode("utf-8")
     if picture_marks:
         count[0] += _lay_out_pictures(files, picture_marks)
-    wordmarks.mark_export(files, source_path, bookmark, originals)
+    unreadable = wordmarks.mark_export(files, source_path, bookmark, originals)
     if isinstance(docx, io.BytesIO):
         docx.seek(0)
         docx.truncate()
     with zipfile.ZipFile(docx, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in files.items():
             z.writestr(infos.get(name, name), data)
-    return count[0]
+    return count[0], unreadable
 
 
 def _text_width(document_xml: str) -> int:

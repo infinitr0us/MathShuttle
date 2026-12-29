@@ -21,7 +21,7 @@ from . import documents, latex_wrap, wordmarks, wordmath
 from .pandoc_engine import (MC_NS, ConversionError, _DOCX_CONTENT_TYPES, _DOCX_RELS,
                             _run, split_math_paragraph)
 from .texsource import _DELIMITERS
-from .wordexport import _INLINE_CONTENT, _top_rows
+from .wordexport import _INLINE_CONTENT, _top_rows, _without_comments
 from .wordmath import DELETED, INSERTED, M, W
 
 _MC = "{%s}" % MC_NS
@@ -331,6 +331,8 @@ def _paragraphs(block):
 def _clean_inlines(inlines):
     result = []
     for i, node in enumerate(inlines):
+        if node["t"] == "Span" and node["c"][0] == _ATTR and not node["c"][1]:
+            continue
         previous = result and result[-1]["t"] == "Math"
         if node["t"] == "Str" and node["c"] == "\u200b" and (
                 previous or i + 1 < len(inlines) and inlines[i + 1]["t"] == "Math"):
@@ -398,7 +400,7 @@ def _matches_legacy(original, tex):
 def _fill(doc, formulas, by_number, referenced, warnings):
     by_key = {}
     for o in by_number.values():
-        if by_key.setdefault(o.key, o.tex) != o.tex:
+        if o.key and by_key.setdefault(o.key, o.tex) != o.tex:
             by_key[o.key] = None  # identical Word maths with different source spellings
 
     values = wordmarks.read_maths([f.fragment for f in formulas])
@@ -413,13 +415,22 @@ def _fill(doc, formulas, by_number, referenced, warnings):
             warnings.append("Equation %d was a picture. Its LaTeX may need extra packages." % (i + 1))
             tex = _source_body(original.tex)
         elif not tex:
-            reason = "Equation Editor / MathType object" if f.legacy else "unreadable Word equation"
-            visible = "".join(t.text or "" for t in f.fragment.iter(M + "t"))
-            warnings.append("%s %d in %s" % (reason, i + 1, f.story))
-            label = reason + (": " + visible if visible else "")
-            if f.numbers:
-                label += " " + ", ".join(n for n in f.numbers if n)
-            return {"t": "Code", "c": [_ATTR, "[" + label + "]"]}
+            blank = not f.legacy and tex is not None and wordmath.empty(f.fragment)
+            source = _source_body(original.tex) if blank and original and original.key == "" else ""
+            if source and _without_comments(source).strip():
+                tex = source
+            elif blank and not f.numbers and (
+                    (original and original.key == "") or f.fragment.find(".//" + M + "e") is None):
+                space = any(c.isspace() for t in f.fragment.iter(M + "t") for c in (t.text or ""))
+                return {"t": "Space"} if space else {"t": "Span", "c": [_ATTR, []]}
+            else:
+                reason = "Equation Editor / MathType object" if f.legacy else "unreadable Word equation"
+                visible = "".join(t.text or "" for t in f.fragment.iter(M + "t"))
+                warnings.append("%s %d in %s" % (reason, i + 1, f.story))
+                label = reason + (": " + visible if visible else "")
+                if f.numbers:
+                    label += " " + ", ".join(n for n in f.numbers if n)
+                return {"t": "Code", "c": [_ATTR, "[" + label + "]"]}
         else:
             if any(op.find(M + "e") is None for op in f.fragment.iter(M + "nary")):
                 warnings.append("Equation %d contains an incomplete operator. Check its operand." % (i + 1))

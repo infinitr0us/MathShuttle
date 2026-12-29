@@ -15,11 +15,16 @@ REVISIONS = INSERTED + DELETED
 
 # structures that show something with no text in them: delimiters ({ } of an empty set), a radical...
 _VISIBLE = frozenset(M + t for t in ("d", "nary", "rad", "acc", "bar", "groupChr", "borderBox", "f"))
+# zero-width characters pandoc writes for \!, \hspace{0pt}, ... (not counted as visible maths)
+_ZERO_WIDTH = frozenset("\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff")
+
+
+def _has_visible_text(view):
+    return any(not c.isspace() and c not in _ZERO_WIDTH for t in view.iter(M + "t") for c in (t.text or ""))
 
 
 def empty(view):
-    return (not any((t.text or "").strip() for t in view.iter(M + "t"))
-            and not any(e.tag in _VISIBLE for e in view.iter()))
+    return not _has_visible_text(view) and not any(e.tag in _VISIBLE for e in view.iter())
 
 
 # Operator names texmath reads from an upright run: two of them side by side are two names (\log\log).
@@ -85,7 +90,7 @@ def revision_view(el, accept=True):
         if (accept and node.tag in _VISIBLE and new.find(".//" + M + "t") is None
                 and node.find(".//" + W + "delText") is not None):
             return []
-        if (node.tag.startswith(M) and not any((t.text or "").strip() for t in new.iter(M + "t"))
+        if (node.tag.startswith(M) and not _has_visible_text(new)
                 and any(c.tag in dropped for c in node.iterfind("%sPr/%sctrlPr/*" % (node.tag, M)))):
             # A structure deleted (or inserted) as a whole: Word marks it in its own properties, and
             # accepting (or rejecting) the change removes it, empty slots and all.

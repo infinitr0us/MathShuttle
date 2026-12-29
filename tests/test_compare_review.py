@@ -539,3 +539,47 @@ def test_alignat_keeps_its_argument_on_the_begin_line(tmp_path):
     paper, docx = export(tmp_path, body, "\\usepackage{amsmath}")
     text, _ = corrected(tmp_path, paper, edit(docx, lambda r: change_text(r, "2", "9")))
     assert "\\begin{alignat}{2}\na & = 1" in text and "c & = 9" in text and "\\label{last}" in text, text
+
+
+def test_blank_spacing_equations_in_compare(tmp_path):
+    paper, docx = export(tmp_path, r"10$\,$GeV and $~$ and $\quad$ and $\!$ and $z$.")
+    untouched = compare(docx, paper)
+    assert [r.status for r in untouched.rows] == ["unchanged"] * 5
+    text, notes = corrected(tmp_path / "untouched", paper, docx)
+    assert "% MathShuttle: deleted" not in text and text == paper.read_text()
+
+    def mutate(root):
+        para = root.find(".//" + W + "p")
+        maths = list(para.iter(M + "oMath"))
+        # 1: remove completely; 2: delete with outer w:del; 3: delete inner run with w:del; 4: type "x"
+        para.remove(maths[0])
+        idx = list(para).index(maths[1])
+        para.remove(maths[1])
+        outer_del = ET.Element(W + "del", {W + "author": "Jo", W + "id": "1"})
+        outer_del.append(maths[1])
+        para.insert(idx, outer_del)
+        run = maths[2].find(M + "r")
+        txt = run.find(M + "t")
+        run.remove(txt)
+        ET.SubElement(run, W + "del", {W + "author": "Jo", W + "id": "2"}).append(txt)
+        maths[3].find(".//" + M + "t").text = "x"
+
+    returned = edit(docx, mutate)
+    rows = compare(returned, paper).rows
+    assert [r.status for r in rows] == ["deleted", "deleted", "deleted", "changed", "unchanged"]
+    rev, _ = corrected(tmp_path / "mutated", paper, returned)
+    assert "$x$" in rev and rev.count("% MathShuttle: deleted") == 3
+
+
+def test_unreadable_export_record_stays_unreadable_in_compare(tmp_path, monkeypatch):
+    real_read = documents._read_fragments
+
+    def fail_x(fragments):
+        return [None if any(t.text == "x" for t in f.iter(M + "t")) else v
+                for f, v in zip(fragments, real_read(fragments))]
+
+    monkeypatch.setattr(documents, "_read_fragments", fail_x)
+    paper, docx = export(tmp_path, "First $x$ and $y$.")
+    rows = compare(docx, paper).rows
+    assert [(r.status, r.original.key) for r in rows] == [("unreadable", ""), ("unchanged", "y")]
+

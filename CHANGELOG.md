@@ -3,6 +3,13 @@
 What changed in each release of MathShuttle. The release pages on GitHub have the download files,
 their SHA-256 sums and what each release was tested with.
 
+## Unreleased
+
+### Fixed
+- Blank and spacing-only equations (`$\!$`, `$\hspace{0pt}$`, `10$\,$GeV`, `$~$`, `$\quad$`) no longer abort
+  Word export, are no longer marked as deleted by Compare, and come back cleanly in Markdown; a visible
+  equation that cannot be read back at export is noted instead of aborting the export.
+
 ## 0.10.1 (2026-12-26)
 
 ### Changed

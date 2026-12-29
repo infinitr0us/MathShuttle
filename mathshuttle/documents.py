@@ -1377,7 +1377,7 @@ def write_docx(doc: DocumentEquations, path: str, macros: Optional[compat.Macros
             _, err = _run(["-f", "json", "-t", "docx", "-o", part], source(reasons))
         originals = [wordmarks.Original(i, row.found.source_tex or row.found.equation.tex,
                                         row.found.equation.display, row.where) for i, row in enumerate(rows, 1)]
-        wordexport._finish_docx(part, None, bookmark, originals)
+        _, unreadable = wordexport._finish_docx(part, None, bookmark, originals)
         for attempt in range(5):
             try:
                 os.replace(part, target)
@@ -1401,6 +1401,10 @@ def write_docx(doc: DocumentEquations, path: str, macros: Optional[compat.Macros
                         "its" if failed == 1 else "their",
                         " Definitions from a file that the document does not read itself can be given as a "
                         "macro file (Macros..., --macros)." if own else ""))
+    if unreadable:
+        notes.append("%d equation%s cannot be read back from the Word file, so Compare and the Markdown export "
+                     "will not recognize %s." % (unreadable, "" if unreadable == 1 else "s",
+                                                 "it" if unreadable == 1 else "them"))
     if tags:
         notes.append("\\tag numbers are not carried over: number the equations in Word if they need numbers.")
     return compat.merge_notes(notes)

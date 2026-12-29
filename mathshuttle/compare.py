@@ -65,6 +65,7 @@ class _Returned:
     comments: list[Comment]
     accepted: str = ""
     rejected: str = ""
+    blank: bool = False
     unreadable: bool = False
     move: str = ""
     picture: bool = False
@@ -119,12 +120,14 @@ def _read_returned(z, originals):
     known = {o.n: o for o in originals}
     occurrences, fragments, requests = [], [], []
 
-    def queue(math, accept, outer, display, numbers, found=None):
+    def queue(math, accept, outer, display, numbers, found=None, returned=None):
         if any(e.tag in (DELETED if accept else INSERTED) for e in outer):
             return None
         view = wordmath.revision_view(math, accept)
         wordmath.strip_numbers(view, numbers, found)  # found: each row's number, None for a row without
         if wordmath.empty(view):
+            if returned is not None and not any(e.tag in DELETED for e in math.iter()):
+                returned.blank = True
             return None
         if display and view.tag == M + "oMath":
             para = ET.Element(M + "oMathPara")
@@ -179,7 +182,7 @@ def _read_returned(z, originals):
             occurrences.append(eq)
             mode = original.display if original else display
             numbers = original.numbers if original else ()
-            accepted = queue(math, True, outer, mode, numbers, eq.numbers)
+            accepted = queue(math, True, outer, mode, numbers, eq.numbers, eq)
             rejected = queue(old, False, outer, mode, numbers) if revisions or old is not math else accepted
             requests.append((accepted, rejected))
 
@@ -428,8 +431,10 @@ def compare(returned_docx, paper_tex, macros=None) -> CompareResult:
                     continue
                 status = "commented"
             else:
-                status = "deleted" if not eq.accepted else (
-                    "unchanged" if wordmarks.key(eq.accepted) == original.key else "changed")
+                if not eq.accepted:
+                    status = "unchanged" if eq.blank and not original.key else "deleted"
+                else:
+                    status = "unchanged" if wordmarks.key(eq.accepted) == original.key else "changed"
         elif eq.accepted:
             status = "added"
         else:
@@ -438,7 +443,7 @@ def compare(returned_docx, paper_tex, macros=None) -> CompareResult:
             note = "Equation %d was made by the macro %s: change the macro." % (original.n, original.macro)
         rows.append(CompareRow(status, original, eq.accepted, eq.display, eq.revisions, eq.comments, after, note,
                                eq.numbers))
-        if original and eq.accepted:
+        if original and (eq.accepted or eq.blank):
             after = original.n
     rows.extend(absent(i) for i in missing)
     _settle_versions(rows, paper, macros)

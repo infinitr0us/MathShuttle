@@ -560,3 +560,49 @@ def test_unreadable_input(tmp_path, data, capsys):
     assert main(["markdown", str(path)]) == 1
     result = capsys.readouterr()
     assert not result.out and "bad.docx" in result.err and "Traceback" not in result.err
+
+
+def test_blank_equations_in_markdown_export(tmp_path, monkeypatch):
+    paper, docx = tmp_path / "blank.tex", tmp_path / "blank.docx"
+    paper.write_text(
+        "\\documentclass{article}\n\\begin{document}\n"
+        "Energy 10$\\,$GeV, tie $~$, wide $\\quad$, tight $\\!$, zero $\\hspace{0pt}$.\n\n"
+        "Empty A$ $B and C$\\label{a}$D and E$%x\n$F.\n\n"
+        "\\begin{equation}\\label{onlylabel}\\end{equation}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    document_to_word(str(paper), str(docx))
+    text, warnings = docx_to_markdown(docx)
+    assert r"10$\,$GeV" in text and r"$~$" in text and r"$\quad$" in text
+    assert r"$\!$" in text and r"$\hspace{0pt}$" in text
+    assert "AB" in text and "CD" in text and "EF" in text
+    assert len(warnings) == 1 and "[unreadable Word equation (1)]" in text
+
+    # Unrecorded blank equations: space run -> space, zero-width run -> nothing,
+    # structure (m:e) -> placeholder+warning, numbered blank -> placeholder+warning.
+    raw = tmp_path / "unrecorded.docx"
+    raw.write_bytes(_omml_docx([
+        "<w:r><w:t>10</w:t></w:r><m:oMath><m:r><m:t>\u2009</m:t></m:r></m:oMath><w:r><w:t>GeV</w:t></w:r>",
+        "<w:r><w:t>a</w:t></w:r><m:oMath><m:r><m:t>\u200b</m:t></m:r></m:oMath><w:r><w:t>b</w:t></w:r>",
+        "<m:oMath><m:sSup><m:e/><m:sup/></m:sSup></m:oMath>",
+        "<m:oMathPara><m:oMath><m:r><m:t>#(2)</m:t></m:r></m:oMath></m:oMathPara>",
+    ]))
+    raw_text, raw_warnings = docx_to_markdown(raw)
+    assert "10 GeV" in raw_text and "ab" in raw_text
+    assert len(raw_warnings) == 2 and raw_text.count("unreadable Word equation") == 2 and "(2)" in raw_text
+
+    # Visible equation that could not be read back at export (key="") still gets placeholder+warning.
+    real_read = documents._read_fragments
+
+    def fail_x(fragments):
+        return [None if any(t.text == "x" for t in f.iter(M + "t")) else v
+                for f, v in zip(fragments, real_read(fragments))]
+
+    monkeypatch.setattr(documents, "_read_fragments", fail_x)
+    unr_tex, unr_docx = tmp_path / "unr.tex", tmp_path / "unr.docx"
+    unr_tex.write_text("\\documentclass{article}\n\\begin{document}\nHere $x$.\n\\end{document}\n", encoding="utf-8")
+    document_to_word(str(unr_tex), str(unr_docx))
+    unr_text, unr_warnings = docx_to_markdown(unr_docx)
+    assert len(unr_warnings) == 1 and "[unreadable Word equation: x]" in unr_text
+
