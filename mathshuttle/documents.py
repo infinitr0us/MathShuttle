@@ -1109,6 +1109,11 @@ _ALGORITHM_LINES = (
 # (a copy of them next to the paper, as ICML's template has it, defines nothing of the paper's own)
 _ALGORITHM_PACKAGES = {"algorithm", "algorithmic", "algorithmicx", "algpseudocode", "algpseudocodex",
                        "algcompatible", "algorithm2e"}
+# Floats pandoc does not know, whose caption it drops: as definitions, by the float it knows.  It takes no
+# definition of a name with a star, so the star goes from the text itself.
+_FLOATS = (("sidewaystable", "[1][]", "table"), ("sidewaysfigure", "[1][]", "figure"),
+           ("wraptable", "[3][]", "table"), ("wrapfigure", "[3][]", "figure"))
+_STARRED_FLOAT = re.compile(r"(\\(?:begin|end)\s*\{(?:sideways)?(?:table|algorithm|(?<=sideways)figure))\*\}")
 _OWN_NAMES = re.compile(r"\\(?:(?:re|provide)?(?:new)?command|DeclareRobustCommand|DeclareMathOperator|[gex]?def|let"
                         r"|(?:New|Renew|Provide|Declare)DocumentCommand)(?![A-Za-z])\s*\*?\s*\{?\s*\\([A-Za-z@]+)"
                         r"|\\(?:[a-z]*theorem|newsiamthm|(?:re)?newenvironment"
@@ -1116,33 +1121,59 @@ _OWN_NAMES = re.compile(r"\\(?:(?:re|provide)?(?:new)?command|DeclareRobustComma
                         r"\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}")
 
 
-def _algorithm_definitions(text: str, folder: Optional[str]) -> str:
-    """Definitions for pandoc of the algorithm commands a paper uses, on one line (so that pandoc's messages
-    name the paper's own lines); none of a name that the paper defines itself."""
-    if folder is not None:  # with the files it reads ("<paper>": a path that none of them can have)
-        text = _local_sources(os.path.join(folder, "<paper>"), text)
-    if not re.search(r"\\begin\s*\{algorithm(?:ic|\*)?\}", text):
-        return ""
-    own = {name for m in _OWN_NAMES.finditer(text) for name in m.groups() if name}
-    out = []
-    if re.search(r"\\begin\s*\{algorithmic\}", text):
-        for names, count, body in _ALGORITHM_LINES:
-            out += ["\\newcommand{\\%s}%s{%s}" % (name, "[%d]" % count if count else "", body)
-                    for name in names.split() if name not in own]
-    for name in ("algorithm", "algorithm*"):  # pandoc knows a \caption in a figure or a table only
-        if name not in own:
-            out.append(r"\newenvironment{%s}[1][]{\renewcommand{\caption}[2][]{\par\textbf{Algorithm:} ##2 }}{}" % name)
-    return "".join(out)
+def _for_pandoc(text: str, folder: Optional[str]) -> Tuple[str, str]:
+    """What pandoc reads for a LaTeX text, so that it keeps more of it: definitions to put before it (on its
+    first line: pandoc's messages then name the paper's own lines), none of a name that the paper defines
+    itself; and the text."""
+    text = _without_expl3(_with_abstract(text))
+    whole = text  # with the files it reads ("<paper>": a path that none of them can have)
+    if folder is not None:
+        whole = _local_sources(os.path.join(folder, "<paper>"), text)
+    own = {name for m in _OWN_NAMES.finditer(whole) for name in m.groups() if name}
+    if not own & {"table*", "algorithm*", "sidewaystable*", "sidewaysfigure*"}:
+        plain, out, last = compat.without_verbatim(text), [], 0
+        for m in _STARRED_FLOAT.finditer(plain):
+            out += [text[last:m.end(1)], "}"]
+            last = m.end()
+        text = "".join(out) + text[last:]
+    macros, environments = [], []
+    if re.search(r">\s*\{[^{}]*\\(?:centering|arraybackslash)", whole):
+        # pandoc drops a number after a command it does not know: the cells of a >{\centering\arraybackslash}p{..}
+        macros += [("centering", 0, ""), ("arraybackslash", 0, "")]
+    if re.search(r"\\begin\s*\{algorithmic\}", whole):
+        macros += [(name, count, body) for names, count, body in _ALGORITHM_LINES for name in names.split()]
+    if re.search(r"\\begin\s*\{algorithm\*?\}", whole):  # (pandoc knows a \caption in a figure or a table only)
+        environments.append(("algorithm", "[1][]", r"\renewcommand{\caption}[2][]{\par\textbf{Algorithm:} ##2 }", ""))
+    environments += [(name, arguments, r"\begin{%s}" % float_, r"\end{%s}" % float_)
+                     for name, arguments, float_ in _FLOATS if "{" + name in whole]
+    return "".join(["\\newcommand{\\%s}%s{%s}" % (name, "[%d]" % count if count else "", body)
+                    for name, count, body in macros if name not in own] +
+                   [r"\newenvironment{%s}%s{%s}{%s}" % e for e in environments if e[0] not in own]), text
 
 
 def without_reader_macros(text: str, folder: Optional[str]) -> str:
-    """The text for a reading that applies no macros: what :func:`_read_latex_blocks` defines for pandoc is
-    taken out here and its arguments stay, with their maths (`\\If{$x>0$}` is `{$x>0$}`)."""
-    text = _with_abstract(text)
-    names = re.findall(r"\\newcommand\{\\([A-Za-z]+)\}\[1\]", _algorithm_definitions(text, folder))
+    """The text for a reading that applies no macros: the commands that :func:`_for_pandoc` defines are taken
+    out here and their arguments stay, with their maths (`\\If{$x>0$}` is `{$x>0$}`)."""
+    definitions, text = _for_pandoc(text, folder)
+    names = re.findall(r"\\newcommand\{\\(?!alg)([A-Za-z]+)\}(?:\[1\])?\{", definitions)
     if names:
-        text = re.sub(r"\\(?:%s)(?=\s*\{)" % "|".join(names), "", text)
-        text = re.sub(r"(\\(?:begin|end)\s*\{)algorithm\*?\}", r"\1figure}", text)
+        text = re.sub(r"\\(?:%s)(?![A-Za-z])" % "|".join(names), " ", text)
+    for name in re.findall(r"\\newenvironment\{([a-z]+)\}", definitions):
+        arguments = r"\s*(?:\[[^\]]*\]\s*)?\{[^{}]*\}" * 2 if name.startswith("wrap") else ""
+        text = re.sub(r"\\begin\s*\{%s\}%s|\\(end)\s*\{%s\}" % (name, arguments, name),
+                      lambda m: "\\%s{%s}" % (m.group(1) or "begin", "table" if name.endswith("table") else "figure"), text)
+    return text
+
+
+def _with_inputs(path: str, text: str) -> str:
+    """A paper's text; with its \\input files put in if one of them has a float that only a change of the
+    text makes readable (:func:`_for_pandoc`)."""
+    from .texsource import SourceTree
+    tree = SourceTree(path)
+    parts = [plain for part, plain in tree.mask.items() if part != tree.paper]
+    if any(_STARRED_FLOAT.search(plain) for plain in parts) and \
+            not any(re.search(r"\\begin\s*\{document\}|\\endinput(?![A-Za-z])", plain) for plain in parts):
+        return tree.joined()
     return text
 
 
@@ -1236,12 +1267,11 @@ def _read_latex_blocks(text: str, folder: Optional[str], notes: List[str], raw: 
     fmt = "latex+raw_tex" if raw else "latex"
     flags = ["--sandbox"] if folder is None else []
     args = ["-f", fmt, "-t", "json"] + flags
-    text = _without_expl3(_with_abstract(text))
-    helpers = _algorithm_definitions(text, folder)
+    definitions, text = _for_pandoc(text, folder)
     begin, end = _document_bounds(text)
 
     def read(source: str, first: int) -> Tuple[dict, str]:
-        data = (helpers + source).encode("utf-8")
+        data = (definitions + source).encode("utf-8")
         if not left_out:
             out, err = _run(args, data, cwd=folder)
         else:
@@ -1312,7 +1342,7 @@ def read_text_document(path: str, fmt: str, expand_macros: bool = False) -> Docu
         from .pandoc_engine import _without_code
         result.definitions = compat.pandoc_leftovers(_without_code(text))
     else:
-        read_text = text
+        read_text = text = _with_inputs(path, text)
         if expand_macros and "\\DeclareMathOperator" in text:
             read_text, _ = compat.before_equations(text, defer=False)
         blocks, err, preamble = _read_latex_blocks(read_text, folder, result.notes, left_out=True)

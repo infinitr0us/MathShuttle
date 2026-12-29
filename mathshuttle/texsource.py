@@ -169,6 +169,10 @@ class SourceTree:
             start = m.end()
         self.segments.append((path, start, len(self.text[path])))
 
+    def joined(self):
+        """The paper as one text, each file where it is read."""
+        return "".join(self.text[path][start:end] + "\n" for path, start, end in self.segments)
+
     def locate(self, original):
         """Find the original delimiters and record the occurrence in that file."""
         pattern = _pattern(original.tex, original.display)

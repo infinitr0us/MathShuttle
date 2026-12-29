@@ -19,6 +19,9 @@ their SHA-256 sums and what each release was tested with.
   lost it in the Word file.
 - Algorithms (`algpseudocode`, `algorithmic`) lost their caption and the conditions of `\If`, `\For` and
   `\While`. Each statement now has a line of its own, with the keywords LaTeX prints.
+- Wide tables (`table*`), rotated ones (`sidewaystable`, `sidewaysfigure`) and `wrapfigure` lost their
+  caption and label in the Word file.
+- Table cells that start with a number vanished in columns set as `>{\centering\arraybackslash}p{...}`.
 - Word export no longer stops at LaTeX3 code (`\ExplSyntaxOn`) in the text of a paper.
 - A note now names the commands pandoc leaves out with maths or a drawing in them (`\tablefoot`,
   `tikzpicture`). Before, their contents went missing without a word.

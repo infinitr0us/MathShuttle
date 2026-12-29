@@ -113,6 +113,49 @@ def test_a_paper_s_own_names_stay_its_own(tmp_path):
     assert "\\mathcal{S}" in str(blocks)
 
 
+TABLE = "\\begin{tabular}{ll} $%s$ & 2 \\\\ 3 & 4 \\\\ \\end{tabular}"
+
+
+@pytest.mark.parametrize("where", ["paper", "input"])
+def test_a_wide_table_keeps_its_caption(tmp_path, where):
+    floats = ("\\begin{table*}[t]\n\\caption{Wide $\\R w$.}\\label{tab:w}\n" + TABLE % "t" + "\n\\end{table*}\n"
+              "\\begin{algorithm*}\\caption{Steps $s$.} Do $d$.\\end{algorithm*}\n")
+    if where == "input":
+        (tmp_path / "part.tex").write_text(floats, encoding="utf-8")
+    text, notes, records = export(tmp_path, paper(
+        BODY + (floats if where == "paper" else "\\input{part}\n") + "\\input{missing}\nThe end.",
+        "\\newcommand{\\R}{\\mathbb{R}}\\newtheorem{thm*}{Theorem}"))
+    assert "Wide $\\R w$." in text and "**Algorithm:** Steps $s$." in text and "The end." in text
+    assert {r.file for r in records} == ({"paper.tex"} if where == "paper" else {"paper.tex", "part.tex"})
+    assert any("missing" in n for n in notes)
+    assert "\\R w" in " ".join(f.source_tex for f in read_document(str(tmp_path / "paper.tex")).found)
+
+
+def test_a_sub_document_is_not_put_into_the_text(tmp_path):
+    """(its \\end{document} would end the paper)"""
+    (tmp_path / "part.tex").write_text(paper("\\begin{table*}\\caption{C $c$}" + TABLE % "t" + "\\end{table*}"),
+                                       encoding="utf-8")
+    text, _, _ = export(tmp_path, paper(BODY + "\\subfile{part}\n\nThe end.", "\\usepackage{subfiles}"))
+    assert "The end." in text
+
+
+def test_rotated_and_wrapped_floats_keep_their_captions(tmp_path):
+    text, _, records = export(tmp_path, paper(
+        "\\begin{sidewaystable}\\caption{Side $s$.}" + TABLE % "t" + "\\end{sidewaystable}\n"
+        "\\begin{wrapfigure}[9]{r}{0.4\\textwidth}\\includegraphics{a}\\caption{Wrapped $w$.}\\end{wrapfigure}\n"
+        "\\begin{wraptable}{l}{5cm}\\caption{Beside $b$.}" + TABLE % "u" + "\\end{wraptable}\n" + BODY))
+    assert all(c in text for c in ("Side $s$.", "Wrapped $w$.", "Beside $b$.")) and "0.4" not in text and "5cm" not in text
+    assert [r.tex for r in records if r.file] == ["$s$", "$t$", "$w$", "$b$", "$u$", "$a=b$"]
+
+
+def test_numbers_stay_in_centred_columns(tmp_path):
+    text, _, _ = export(tmp_path, paper(
+        "\\begin{tabular}{l>{\\centering\\arraybackslash}p{2cm}>{\\centering}p{2cm}}\n"
+        "A & 12.3 & 45\\\\ B & -6 & $x$\\\\ \\end{tabular}"))
+    cells = [[c.strip() for c in row.split("|")[1:-1]] for row in text.splitlines() if row.startswith("|")]
+    assert ["A", "12.3", "45"] in cells and ["B", "-6", "$x$"] in cells
+
+
 def test_a_figure_keeps_its_number_after_an_algorithm():
     blocks, _, _ = _read_latex_blocks(
         ALGORITHM + "\\begin{figure}\\caption{F}\\label{fig:a}\\end{figure} See \\ref{fig:a}.", None, [])

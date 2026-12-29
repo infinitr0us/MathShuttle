@@ -309,7 +309,7 @@ def sources(path, prep, passage="", fmt="latex"):
     fmt = "markdown" if tree.paper.suffix.lower() == ".md" else "latex"
     text = tree.text[tree.paper]
     if fmt == "latex":  # with the files it reads, as _trace_sources
-        text = "".join(tree.text[part][start:end] + "\n" for part, start, end in tree.segments)
+        text = tree.joined()
     raw, sections = raw_equations(text, fmt, str(tree.folder))
     if not raw and prep.maths:
         for f in documents.read_document(path, expand_macros=True).found:
