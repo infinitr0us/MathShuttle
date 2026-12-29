@@ -965,11 +965,11 @@ def _source_text(data: bytes) -> str:
         return data.decode("latin-1")
 
 
-def _local_sources(path: str, text: str) -> str:
+def _local_sources(path: str, text: str, styles: Optional[List[str]] = None) -> str:
     """The document's text with the local files it reads (\\input, \\include, \\subfile, and a
     \\usepackage'd .sty next to it) put in where they are read (so that definitions after an \\input
     win over the file's), without comments and verbatim parts, for its definitions.  At most 300
-    files of up to 4 MB."""
+    files of up to 4 MB.  If `styles` is given, loaded .sty sources are appended to it."""
     folder = os.path.dirname(os.path.abspath(path))
     cache: Dict[str, Optional[str]] = {}
     size = [0]  # characters put in (a file \input twice is put in twice, as LaTeX reads it twice)
@@ -986,8 +986,10 @@ def _local_sources(path: str, text: str) -> str:
                 cache[full] = None
         return cache[full]
 
-    def expand(current: str, active: Tuple[str, ...]) -> str:
+    def expand(current: str, active: Tuple[str, ...], in_style: bool = False) -> str:
         current = compat.without_verbatim(re.sub(r"(?<!\\)((?:\\\\)*)%[^\n]*", r"\1", current))
+        if in_style and styles is not None:
+            styles.append(current)
         out, last = [], 0
         for m in _READS.finditer(current):
             package = m.group(1) in ("usepackage", "RequirePackage")
@@ -1007,7 +1009,7 @@ def _local_sources(path: str, text: str) -> str:
                     data = read(full)
                     if data is not None and size[0] + len(data) <= 40_000_000:
                         size[0] += len(data)
-                        inserted.append(expand(data, active + (full,)))
+                        inserted.append(expand(data, active + (full,), in_style or package))
                     break
             out.append(current[last:m.end()])
             out += ["\n" + part + "\n" for part in inserted]
@@ -1128,15 +1130,127 @@ _OWN_NAMES = re.compile(r"\\(?:(?:alg)?(?:re|provide)?(?:new)?command|DeclareRob
                         r"\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}")
 
 
+_STORE_ASSIGN = re.compile(
+    r"\\(?:(?:global|long)(?![A-Za-z@])\s*\\)*(?:[gxe]?def|protected@[ex]def|(?:re|provide)?newcommand\*?)(?![A-Za-z@])"
+    r"\s*\{?\s*\\@[A-Za-z@]+\s*\}?\s*(?=\{)"
+    r"|\\let(?![A-Za-z@])\s*\\[A-Za-z@]+\s*=?\s*\\[A-Za-z@]+")
+
+
+def _stores_in(body: str, target: str) -> bool:
+    """True when `body` only stores into internal @ macros (including `target`) and prints nothing."""
+    if not re.search(re.escape(target) + r"(?![A-Za-z@])", body):
+        return False
+    i = 0
+    while i < len(body):
+        m = re.match(r"(?:\s|\\relax(?![A-Za-z@]))+", body[i:])
+        if m:
+            i += m.end()
+            continue
+        m = _STORE_ASSIGN.match(body, i)
+        if not m:
+            return False
+        i = m.end()
+        if body[i:i + 1] == "{":
+            end = compat._group_end(body, i)
+            if end < 0:
+                return False
+            i = end
+    return True
+
+
+def _style_stores_only(styles: List[str], name: str) -> bool:
+    """Whether a loaded style file's last definition of `\\<name>` only stores its single argument in `\\@<name>`."""
+    source = "\n".join(styles)
+    pat = re.compile(
+        r"\\(?P<kind>(?:(?:global|long)(?![A-Za-z@])\s*\\)*[gex]?def"
+        r"|(?:re|provide)?newcommand\*?|DeclareRobustCommand\*?|let)"
+        r"(?![A-Za-z@])\s*(?P<braced>\{)?\s*\\" + re.escape(name) + r"(?![A-Za-z@])(?:\s*\})?")
+    last: Optional[bool] = None
+    for m in pat.finditer(source):
+        kind = re.sub(r"\s+", "", m.group("kind"))
+        pos = m.end()
+        ok = False
+        if kind in ("def", "gdef", "long\\def", "long\\gdef", "global\\def", "global\\long\\def"):
+            am = re.match(r"\s*#1\s*(?=\{)", source[pos:])
+            if am:
+                pos += am.end()
+                ok = True
+        elif kind in ("newcommand", "newcommand*", "renewcommand", "renewcommand*"):
+            am = re.match(r"\s*\[\s*1\s*\]\s*(?=\{)", source[pos:])
+            if am:
+                pos += am.end()
+                ok = True
+        if ok:
+            end = compat._group_end(source, pos)
+            last = end > 0 and _stores_in(source[pos + 1:end - 1], "\\@" + name)
+        else:
+            last = False
+    return bool(last)
+
+
+def _rename_front(text: str, old: str, new: str, blank_lines: bool = False) -> str:
+    """Rename calls to `\\<old>` (followed by `{` or `[`, outside comments/verbatim) to `\\<new>`;
+    when `blank_lines`, turn blank lines inside the argument into `%` lines so pandoc does not abort."""
+    plain = compat.without_verbatim(text)
+    pat = re.compile(r"\\" + re.escape(old) + r"(?![A-Za-z@])")
+    out, last = [], 0
+    for m in pat.finditer(plain):
+        if m.start() < last or compat._in_comment(plain, m.start()):
+            continue
+        pos = compat._GAP.match(plain, m.end()).end()
+        if plain[pos:pos + 1] not in ("{", "["):
+            continue
+        opt_span = None
+        if plain[pos:pos + 1] == "[":
+            opt_end = compat._bracket_end(plain, pos)
+            if opt_end < 0:
+                continue
+            opt_span = (pos, opt_end)
+            pos = compat._GAP.match(plain, opt_end).end()
+        if plain[pos:pos + 1] != "{":
+            continue
+        end = compat._group_end(plain, pos)
+        if end < 0:
+            continue
+        out.append(text[last:m.start()])
+        out.append("\\" + new)
+        if blank_lines:
+            chunk_start = m.end()
+            if opt_span is not None:
+                out.append(text[chunk_start:opt_span[0]])
+                out.append(re.sub(r"(?<=\n)[ \t]*(?=\r?\n)", "%", text[opt_span[0]:opt_span[1]]))
+                chunk_start = opt_span[1]
+            out.append(text[chunk_start:pos])
+            out.append(re.sub(r"(?<=\n)[ \t]*(?=\r?\n)", "%", text[pos:end]))
+            last = end
+        else:
+            last = m.end()
+    return "".join(out) + text[last:]
+
+
+def _promote_frontispiece(meta: dict) -> None:
+    """Turn the `frontispiece` placeholder back into `title` metadata after pandoc reads the document."""
+    if "frontispiece" in meta and "title" not in meta:
+        meta["title"] = meta.pop("frontispiece")
+
+
 def _for_pandoc(text: str, folder: Optional[str]) -> Tuple[str, str]:
     """What pandoc reads for a LaTeX text, so that it keeps more of it: definitions to put before it (on its
     first line: pandoc's messages then name the paper's own lines), none of a name that the paper defines
     itself; and the text."""
     text = _without_expl3(_with_abstract(text))
     whole = text  # with the files it reads ("<paper>": a path that none of them can have)
+    styles: List[str] = []
     if folder is not None:
-        whole = _local_sources(os.path.join(folder, "<paper>"), text)
+        whole = _local_sources(os.path.join(folder, "<paper>"), text, styles=styles)
     own = {name for m in _OWN_NAMES.finditer(whole) for name in m.groups() if name}
+    if styles:
+        paper_plain = compat.without_verbatim(re.sub(r"(?<!\\)((?:\\\\)*)%[^\n]*", r"\1", text))
+        paper_own = {name for m in _OWN_NAMES.finditer(paper_plain) for name in m.groups() if name}
+        if "title" not in paper_own and "frontispiece" not in own and _style_stores_only(styles, "title"):
+            text = _rename_front(text, "title", "frontispiece", blank_lines=True)
+        if "name" not in paper_own and "author" not in own and _style_stores_only(styles, "name"):
+            text = _rename_front(text, "name", "author")
     if not own & {"table*", "algorithm*", "sidewaystable*", "sidewaysfigure*"}:
         plain, out, last = compat.without_verbatim(text), [], 0
         for m in _STARRED_FLOAT.finditer(plain):
@@ -1303,6 +1417,7 @@ def _read_latex_blocks(text: str, folder: Optional[str], notes: List[str], raw: 
         document = json.loads(out)
         if meta is not None:
             meta.update(document.get("meta") or {})
+            _promote_frontispiece(meta)
         return document, err
     try:
         document, err = read(text, text.count("\n", 0, begin or 0) + 1)
@@ -1321,12 +1436,13 @@ def _read_latex_blocks(text: str, folder: Optional[str], notes: List[str], raw: 
                 try:
                     meta.update(json.loads(_run(["-f", "latex", "-t", "json"] + flags, (
                         front + "\n\\begin{document}\\end{document}").encode("utf-8"), cwd=folder)[0]).get("meta") or {})
+                    _promote_frontispiece(meta)
                 except (ConversionError, ValueError):
                     pass
         return document["blocks"], err, text[:begin]
 
 
-_FRONT = re.compile(r"\\(title|author|date)\s*(?:\[[^\]]*\])?\s*\{")
+_FRONT = re.compile(r"\\(title|frontispiece|author|date)\s*(?:\[[^\]]*\])?\s*\{")
 
 
 def _front_matter(preamble: str) -> str:

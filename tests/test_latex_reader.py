@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from mathshuttle import compare, markdown, wordmarks  # noqa: E402
-from mathshuttle.documents import _read_latex_blocks, _with_abstract, read_document  # noqa: E402
+from mathshuttle.documents import _for_pandoc, _read_latex_blocks, _with_abstract, read_document  # noqa: E402
 from mathshuttle.wordexport import document_to_word  # noqa: E402
 
 BODY = "\\section{One}\nText $a=b$.\n"
@@ -227,3 +227,60 @@ def test_what_is_still_left_out_is_named(tmp_path):
     assert note[0] in read_document(str(tmp_path / "paper.tex")).notes
     _, notes, _ = export(tmp_path, paper(BODY, "\\setsomething{$x$}"))
     assert not any(n.startswith("Left out") for n in notes)
+
+
+SPCONF = (
+    "\\def\\title#1{\\gdef\\@title{\\uppercase{#1}}}\n"
+    "\\def\\name#1{\\gdef\\@name{{\\em #1}\\\\}}\n"
+    "\\def\\address#1{\\gdef\\@address{#1}}\n"
+)
+
+
+def test_title_and_name_redefined_by_style_file(tmp_path):
+    (tmp_path / "spconf.sty").write_text(SPCONF, encoding="utf-8")
+    tex = paper(
+        "\\title[Short]{Signal over $\\R$\n\nSecond line}\n"
+        "\\name{A. Author$^{1}$, B. Author\\thanks{Grant 42.}}\n"
+        "\\address{Dept of EE}\n\\maketitle\n" + BODY,
+        "\\usepackage{spconf}\n\\newcommand{\\R}{\\mathbb{R}}",
+    )
+    _, prepared = _for_pandoc(tex, str(tmp_path))
+    assert prepared.count("\n") == tex.count("\n")
+    text, notes, records = export(tmp_path, tex)
+    assert "# Signal over $\\R$" in text and "Second line" in text
+    assert "A. Author" in text and "B. Author" in text and "Grant 42." in text
+    assert any(r.tex == "$\\R$" for r in records)
+    with zipfile.ZipFile(tmp_path / "paper.docx") as z:
+        doc_xml = z.read("word/document.xml").decode("utf-8")
+    assert 'w:val="Title"' in doc_xml and 'w:val="Author"' in doc_xml
+    assert not any("came out as running text" in n for n in notes)
+
+
+def test_title_untouched_when_paper_defines_it_or_style_prints(tmp_path):
+    (tmp_path / "spconf.sty").write_text(SPCONF, encoding="utf-8")
+    own_title = paper("\\title{Own}\n" + BODY, "\\usepackage{spconf}\n\\def\\title#1{\\gdef\\@title{#1}}")
+    assert "\\frontispiece" not in _for_pandoc(own_title, str(tmp_path))[1]
+
+    (tmp_path / "printing.sty").write_text(
+        "\\renewcommand{\\title}[1]{\\gdef\\@title{#1}\\textbf{#1}}\n"
+        "\\def\\name#1{\\textbf{#1}}\n",
+        encoding="utf-8",
+    )
+    printing = paper("\\title{Shown}\n\\name{A. One}\n" + BODY, "\\usepackage{printing}")
+    out = _for_pandoc(printing, str(tmp_path))[1]
+    assert "\\frontispiece" not in out and "\\author" not in out
+
+    (tmp_path / "alt.sty").write_text(
+        "\\long\\def\\title#1{\\gdef\\@title{#1}}\n"
+        "\\renewcommand{\\name}[1]{\\def\\@name{#1}}\n",
+        encoding="utf-8",
+    )
+    alt = paper(
+        "% \\title{Comment}\n\\begin{verbatim}\n\\title{Verb}\n\\end{verbatim}\n"
+        "\\title{Real}\n\\name{Real Name}\n" + BODY,
+        "\\usepackage{alt}",
+    )
+    out = _for_pandoc(alt, str(tmp_path))[1]
+    assert "% \\title{Comment}" in out and "\\title{Verb}" in out
+    assert "\\frontispiece{Real}" in out and "\\author{Real Name}" in out
+

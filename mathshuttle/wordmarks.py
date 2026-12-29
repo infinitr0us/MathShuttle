@@ -72,6 +72,7 @@ def raw_equations(text, fmt, folder=None):
             args = ["-f", fmt + "-latex_macros", "-t", "json"]
             data = json.loads(_run(args if folder else args + ["--sandbox"], text.encode("utf-8"), cwd=folder)[0])
             meta, blocks = data["meta"], data["blocks"]
+            documents._promote_frontispiece(meta)
     except ConversionError:
         return raw, sections
     _split_grouped(blocks)
