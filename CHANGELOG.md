@@ -18,7 +18,8 @@ their SHA-256 sums and what each release was tested with.
 - A paper whose abstract is written as `\abstract{...}` (JHEP, Astronomy & Astrophysics and Springer classes)
   lost it in the Word file.
 - Algorithms (`algpseudocode`, `algorithmic`) lost their caption and the conditions of `\If`, `\For` and
-  `\While`. Each statement now has a line of its own, with the keywords LaTeX prints.
+  `\While`. Each statement now has a line of its own, with the keywords LaTeX prints (`\NOT`, `\AND` and
+  a paper's own wording of them too).
 - Wide tables (`table*`), rotated ones (`sidewaystable`, `sidewaysfigure`) and `wrapfigure` lost their
   caption and label in the Word file.
 - Table cells that start with a number vanished in columns set as `>{\centering\arraybackslash}p{...}`.

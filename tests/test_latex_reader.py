@@ -54,6 +54,7 @@ def test_the_five_parts_of_an_astronomy_abstract(tmp_path):
     "% \\abstract{B}",
     "\\begin{verbatim}\n\\abstract{B}\n\\end{verbatim}",
     "\\abstractname{B}",
+    "\\renewcommand{\\abstract}[1]{In short: #1} \\abstract{B}",
 ])
 def test_no_other_abstract_is_touched(tex):
     assert _with_abstract(tex) == tex
@@ -83,12 +84,37 @@ def test_the_lines_of_an_algorithm_are_kept(tmp_path, where):
                 "\\renewcommand{\\algorithmicrequire}{\\textbf{Input:}}")
     text, notes, records = export(tmp_path, tex)
     for line in (r"**Algorithm:** Find $p\in\R$", "**Input:** $x>0$", "start at $x_0$", r"**while** $y > \R$ **do**",
-                 "**if** $y = 1$ **then**", "stop at $y_1$", "**else if** $y = 2$ **then**", "**return** $y_2$",
-                 "**end if**", "**end while**", "The end."):
+                 "**if** $y = 1$ **then**", "stop at $y_1$", "**else** **if** $y = 2$ **then**", "**return** $y_2$",
+                 "**end** **if**", "**end** **while**", "The end."):
         assert line in text
     assert len(records) == 10
     assert {r.file for r in records} == ({"paper.tex"} if where == "paper" else {"paper.tex", "part.tex"})
     assert not any("Left out" in n for n in notes)
+
+
+@pytest.mark.parametrize("condition, shown", [
+    ("\\NOT $x \\in S$", "**not** $x \\in S$"),
+    ("$x \\in S$", "$x \\in S$"),
+    ("$a$ \\AND \\NOT $b$ \\OR \\TRUE", "$a$ **and** **not** $b$ **or** **true**"),
+])
+def test_a_condition_keeps_its_not(tmp_path, condition, shown):
+    lines = "\\WHILE{%s} \\STATE $s$ is set \\ENDWHILE \\REPEAT \\STATE do $t$ \\UNTIL{%s}" % (condition, condition)
+    text, _, _ = export(tmp_path, paper("\\begin{algorithmic}[1]%s\\end{algorithmic}" % lines,
+                                        "\\usepackage{algorithmic}"))
+    assert "**while** %s **do**" % shown in text and "**until** %s\n" % shown in text
+
+
+def test_the_words_of_an_algorithm_are_the_paper_s_and_only_there(tmp_path):
+    text, notes, _ = export(tmp_path, paper(
+        "\\maketitle\nOutside $u$ \\AND $v$.\n\\begin{algorithmic}\n\\ForAll{$i$}\n\\IfThenElse{$c$}{$d$}{$e$}\n"
+        "\\Function{Solve}{$\\R$, $n$}\n\\end{algorithmic}",
+        "\\newcommand{\\R}{\\mathbb{R}}\\title{T}\\author{Ann \\AND Bob}\n"
+        "\\algrenewcommand\\algorithmicforall{\\textbf{for each}}\n"
+        "\\algnewcommand{\\IfThenElse}[3]{\\State \\algorithmicif\\ #1\\ \\algorithmicthen\\ #2\\ \\algorithmicelse\\ #3}"))
+    assert "Outside $u$ $v$." in text and "Ann Bob" in text
+    assert "**for each** $i$ **do**" in text and "**function** Solve($\\R$, $n$)" in text
+    assert "**if**\\ $c$\\ **then**\\ $d$\\ **else**\\ $e$" in text.replace("\u00a0", "\\ ")
+    assert not any("already defined" in n for n in notes)
 
 
 def test_the_upper_case_commands_with_the_template_s_own_package_file(tmp_path):
@@ -167,6 +193,8 @@ def test_latex3_code_in_the_body_does_not_stop_the_export(tmp_path):
     code = "\\ExplSyntaxOn\n\\cs_set_protected:Npn \\__make_fig_caption:nn #1#2 { \\tl_use:N #1 : #2 }\n\\ExplSyntaxOff\n"
     text, _, _ = export(tmp_path, paper(code + BODY))
     assert "Text $a=b$." in text and "tl_use" not in text
+    text, _, _ = export(tmp_path, paper("% \\ExplSyntaxOn\nResults $x=1$.\n% \\ExplSyntaxOff\n" + code + BODY))
+    assert "Results $x=1$." in text and "Text $a=b$." in text and "tl_use" not in text
 
 
 def test_what_is_still_left_out_is_named(tmp_path):

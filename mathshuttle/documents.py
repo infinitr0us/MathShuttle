@@ -1087,24 +1087,25 @@ def _aux_labels(path: str) -> Dict[str, str]:
 
 
 # What pandoc's LaTeX reader does not know it drops, without a word and with all it says: the condition of an
-# \If{$x>0$}, the caption of an algorithm.  So the lines of an algorithm (algpseudocode, algorithmic) go to it
-# as definitions: names, number of arguments, and what LaTeX prints, each on a line of its own.
+# \If{$x>0$}, the caption of an algorithm.  So the commands of an algorithm (algpseudocode, algorithmic) go to
+# it as definitions that hold in one: the keywords (\algorithmicif, which a paper may word differently), then
+# the lines, each a paragraph: names, number of arguments, what LaTeX prints.
+_KEYWORDS = {**{word: word for word in ("if", "then", "else", "end", "for", "do", "while", "loop", "repeat", "until",
+                                        "return", "print", "and", "or", "xor", "not", "to", "true", "false",
+                                        "procedure", "function", "globals", "inputs", "outputs")},
+             "forall": "for all", "require": "Require:", "ensure": "Ensure:"}
 _ALGORITHM_LINES = (
-    ("algorithmicrequire", 0, r"\textbf{Require:}"), ("algorithmicensure", 0, r"\textbf{Ensure:}"),
-    ("Require REQUIRE", 0, r"\par\algorithmicrequire{} "), ("Ensure ENSURE", 0, r"\par\algorithmicensure{} "),
-    ("State STATE Statex", 0, r"\par{}"),
-    ("If IF", 1, r"\par\textbf{if} #1 \textbf{then} "), ("ElsIf ELSIF", 1, r"\par\textbf{else if} #1 \textbf{then} "),
-    ("Else ELSE", 0, r"\par\textbf{else} "), ("EndIf ENDIF", 0, r"\par\textbf{end if} "),
-    ("For FOR", 1, r"\par\textbf{for} #1 \textbf{do} "), ("ForAll FORALL", 1, r"\par\textbf{for all} #1 \textbf{do} "),
-    ("EndFor ENDFOR", 0, r"\par\textbf{end for} "),
-    ("While WHILE", 1, r"\par\textbf{while} #1 \textbf{do} "), ("EndWhile ENDWHILE", 0, r"\par\textbf{end while} "),
-    ("Repeat REPEAT", 0, r"\par\textbf{repeat} "), ("Until UNTIL", 1, r"\par\textbf{until} #1 "),
-    ("Loop LOOP", 0, r"\par\textbf{loop} "), ("EndLoop ENDLOOP", 0, r"\par\textbf{end loop} "),
-    ("Procedure", 2, r"\par\textbf{procedure} #1(#2) "), ("EndProcedure", 0, r"\par\textbf{end procedure} "),
-    ("Function", 2, r"\par\textbf{function} #1(#2) "), ("EndFunction", 0, r"\par\textbf{end function} "),
-    ("Call", 2, "#1(#2)"), ("Return", 0, r"\textbf{return} "), ("RETURN", 0, r"\par\textbf{return} "),
-    ("Comment COMMENT", 1, " \u25b7 #1"),
-    ("algnewcommand", 0, r"\newcommand"), ("algrenewcommand", 0, r"\renewcommand"),
+    ("Require REQUIRE", 0, r"\par<require>"), ("Ensure ENSURE", 0, r"\par<ensure>"), ("State STATE Statex STATEx STMT", 0, r"\par{}"),
+    ("If IF", 1, r"\par<if>#1 <then>"), ("ElsIf ELSIF", 1, r"\par<else><if>#1 <then>"), ("Else ELSE", 0, r"\par<else>"),
+    ("EndIf ENDIF", 0, r"\par<end><if>"), ("For FOR", 1, r"\par<for>#1 <do>"), ("ForAll FORALL", 1, r"\par<forall>#1 <do>"),
+    ("EndFor ENDFOR", 0, r"\par<end><for>"), ("While WHILE", 1, r"\par<while>#1 <do>"),
+    ("EndWhile ENDWHILE", 0, r"\par<end><while>"), ("Repeat REPEAT", 0, r"\par<repeat>"), ("Until UNTIL", 1, r"\par<until>#1 "),
+    ("Loop LOOP", 0, r"\par<loop>"), ("EndLoop ENDLOOP", 0, r"\par<end><loop>"),
+    ("Procedure", 2, r"\par<procedure>#1(#2) "), ("EndProcedure", 0, r"\par<end><procedure>"),
+    ("Function", 2, r"\par<function>#1(#2) "), ("EndFunction", 0, r"\par<end><function>"), ("Call", 2, "#1(#2)"),
+    ("Return", 0, "<return>"), ("RETURN", 0, r"\par<return>"), ("PRINT", 0, r"\par<print>"), ("GLOBALS", 0, r"\par<globals>"),
+    ("INPUTS", 0, r"\par<inputs>"), ("OUTPUTS", 0, r"\par<outputs>"), ("Comment COMMENT", 1, " \u25b7 #1"),
+    *((word.upper(), 0, "<%s>" % word) for word in ("and", "or", "xor", "not", "to", "true", "false")),
 )
 # (a copy of them next to the paper, as ICML's template has it, defines nothing of the paper's own)
 _ALGORITHM_PACKAGES = {"algorithm", "algorithmic", "algorithmicx", "algpseudocode", "algpseudocodex",
@@ -1114,7 +1115,7 @@ _ALGORITHM_PACKAGES = {"algorithm", "algorithmic", "algorithmicx", "algpseudocod
 _FLOATS = (("sidewaystable", "[1][]", "table"), ("sidewaysfigure", "[1][]", "figure"),
            ("wraptable", "[3][]", "table"), ("wrapfigure", "[3][]", "figure"))
 _STARRED_FLOAT = re.compile(r"(\\(?:begin|end)\s*\{(?:sideways)?(?:table|algorithm|(?<=sideways)figure))\*\}")
-_OWN_NAMES = re.compile(r"\\(?:(?:re|provide)?(?:new)?command|DeclareRobustCommand|DeclareMathOperator|[gex]?def|let"
+_OWN_NAMES = re.compile(r"\\(?:(?:alg)?(?:re|provide)?(?:new)?command|DeclareRobustCommand|DeclareMathOperator|[gex]?def|let"
                         r"|(?:New|Renew|Provide|Declare)DocumentCommand)(?![A-Za-z])\s*\*?\s*\{?\s*\\([A-Za-z@]+)"
                         r"|\\(?:[a-z]*theorem|newsiamthm|(?:re)?newenvironment"
                         r"|(?:New|Renew|Provide|Declare)DocumentEnvironment)(?![A-Za-z])"
@@ -1136,29 +1137,36 @@ def _for_pandoc(text: str, folder: Optional[str]) -> Tuple[str, str]:
             out += [text[last:m.end(1)], "}"]
             last = m.end()
         text = "".join(out) + text[last:]
+
+    def define(commands) -> str:
+        return "".join("\\newcommand{\\%s}%s{%s}" % (name, "[%d]" % count if count else "", body)
+                       for name, count, body in commands if name not in own)
     macros, environments = [], []
     if re.search(r">\s*\{[^{}]*\\(?:centering|arraybackslash)", whole):
         # pandoc drops a number after a command it does not know: the cells of a >{\centering\arraybackslash}p{..}
         macros += [("centering", 0, ""), ("arraybackslash", 0, "")]
     if re.search(r"\\begin\s*\{algorithmic\}", whole):
-        macros += [(name, count, body) for names, count, body in _ALGORITHM_LINES for name in names.split()]
+        macros += [("algnewcommand", 0, r"\newcommand"), ("algrenewcommand", 0, r"\renewcommand")]
+        lines = [("algorithmic" + name, 0, r"\textbf{%s}" % shown) for name, shown in _KEYWORDS.items()]
+        lines += [(name, count, re.sub("<([a-z]+)>", r"\\algorithmic\1{} ", body))
+                  for names, count, body in _ALGORITHM_LINES for name in names.split()]
+        # (what one environment defines ends with it; a # in it is doubled)
+        environments.append(("algorithmic", "[1][]", define(lines).replace("#", "##"), ""))
     if re.search(r"\\begin\s*\{algorithm\*?\}", whole):  # (pandoc knows a \caption in a figure or a table only)
         environments.append(("algorithm", "[1][]", r"\renewcommand{\caption}[2][]{\par\textbf{Algorithm:} ##2 }", ""))
     environments += [(name, arguments, r"\begin{%s}" % float_, r"\end{%s}" % float_)
                      for name, arguments, float_ in _FLOATS if "{" + name in whole]
-    return "".join(["\\newcommand{\\%s}%s{%s}" % (name, "[%d]" % count if count else "", body)
-                    for name, count, body in macros if name not in own] +
-                   [r"\newenvironment{%s}%s{%s}{%s}" % e for e in environments if e[0] not in own]), text
+    return define(macros) + "".join(r"\newenvironment{%s}%s{%s}{%s}" % e for e in environments if e[0] not in own), text
 
 
 def without_reader_macros(text: str, folder: Optional[str]) -> str:
     """The text for a reading that applies no macros: the commands that :func:`_for_pandoc` defines are taken
     out here and their arguments stay, with their maths (`\\If{$x>0$}` is `{$x>0$}`)."""
     definitions, text = _for_pandoc(text, folder)
-    names = re.findall(r"\\newcommand\{\\(?!alg)([A-Za-z]+)\}(?:\[1\])?\{", definitions)
+    names = re.findall(r"\\newcommand\{\\(?!alg|Call\})([A-Za-z]+)\}", definitions)  # (a \\Call can be in a formula)
     if names:
         text = re.sub(r"\\(?:%s)(?![A-Za-z])" % "|".join(names), " ", text)
-    for name in re.findall(r"\\newenvironment\{([a-z]+)\}", definitions):
+    for name in set(re.findall(r"\\newenvironment\{([a-z]+)\}", definitions)) - {"algorithmic"}:
         arguments = r"\s*(?:\[[^\]]*\]\s*)?\{[^{}]*\}" * 2 if name.startswith("wrap") else ""
         text = re.sub(r"\\begin\s*\{%s\}%s|\\(end)\s*\{%s\}" % (name, arguments, name),
                       lambda m: "\\%s{%s}" % (m.group(1) or "begin", "table" if name.endswith("table") else "figure"), text)
@@ -1181,11 +1189,11 @@ def _with_abstract(text: str) -> str:
     """\\abstract{...}, as many journal classes have it (JHEP, A&A, Springer) and pandoc drops it, as the
     abstract environment, which pandoc reads; one in the preamble moves to right after \\begin{document}."""
     plain = compat.without_verbatim(text)
-    if any(not compat._in_comment(plain, m.start()) for m in re.finditer(r"\\begin\s*\{abstract\}", plain)):
+    if any(not compat._in_comment(plain, m.start()) for m in re.finditer(r"\\begin\s*\{abstract\}", plain)) or \
+            any("abstract" in m.groups() for m in _OWN_NAMES.finditer(plain)):  # (a class's own says the same as this)
         return text
     for m in re.finditer(r"\\abstract\s*(?=\{)", plain):
-        if compat._in_comment(plain, m.start()) or \
-                re.search(r"\\(?:[gex]?def|let|(?:re|provide)?(?:new)?command\*?)\s*$", plain[:m.start()]):
+        if compat._in_comment(plain, m.start()):
             continue
         # A&A has five parts, {context}{aims}{methods}{results}{conclusions}, some of them empty
         parts, end = [], m.end()
@@ -1208,9 +1216,15 @@ def _with_abstract(text: str) -> str:
 
 def _without_expl3(text: str) -> str:
     """The body without LaTeX3 code, which prints nothing there and stops pandoc."""
-    begin = _document_bounds(text)[0] or 0 if "\\ExplSyntaxOn" in text else len(text)
-    return text[:begin] + re.sub(r"\\ExplSyntaxOn(?![A-Za-z])[\s\S]*?\\ExplSyntaxOff(?![A-Za-z])",
-                                 lambda m: re.sub(r"[^\n]", " ", m.group()), text[begin:])
+    if "\\ExplSyntaxOn" not in text:
+        return text
+    plain, last = compat.without_verbatim(text), _document_bounds(text)[0] or 0
+    out = [text[:last]]
+    for m in re.compile(r"\\ExplSyntaxOn(?![A-Za-z])[\s\S]*?\\ExplSyntaxOff(?![A-Za-z])").finditer(plain, last):
+        if not compat._in_comment(plain, m.start()):
+            out += [text[last:m.start()], re.sub(r"[^\n]", " ", m.group())]
+            last = m.end()
+    return "".join(out) + text[last:]
 
 
 def _left_out(log: list, first: int) -> List[str]:
